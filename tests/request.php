@@ -5,20 +5,29 @@ declare(strict_types=1);
 // Each case runs in its own process because YOURLS stores the current user
 // in a constant and the authentication handler terminates failed requests.
 if (PHP_SAPI !== 'cli') {
-    exit;
+    exit();
 }
 
 require __DIR__ . '/bootstrap.php';
-['site' => $site, 'case' => $case] = json_decode(stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);
+['site' => $site, 'case' => $case] = json_decode(
+    stream_get_contents(STDIN),
+    associative: true,
+    depth: 16,
+    flags: JSON_THROW_ON_ERROR,
+);
+$yourls_user_passwords = [];
 bootstrapYourls($site, $case);
-$token = in_array($case, ['unknown key', 'key outage'], true) ? $site['rotated'] : $site['token'];
+$token = in_array($case, ['unknown key', 'key outage'], strict: true) ? $site['rotated'] : $site['token'];
 define(match ($case) {
     'stats' => 'YOURLS_INFOS',
     'api signature', 'api timestamp' => 'YOURLS_API',
     default => 'YOURLS_ADMIN',
-}, true);
+}, value: true);
 
-function yourls_debug_log(string $message): string { return $message; }
+function yourls_debug_log(string $message): string
+{
+    return $message;
+}
 
 if ($case === 'activate' || $case === 'refuse activation') {
     yourls_do_action('plugins_loaded');
@@ -27,20 +36,24 @@ if ($case === 'activate' || $case === 'refuse activation') {
     }
     $result = yourls_include_file_sandbox(__DIR__ . '/../plugin.php');
     echo $result === true ? 'activated' : 'refused';
-    exit;
+    exit();
 }
 
 require __DIR__ . '/../plugin.php';
 yourls_do_action('plugins_loaded');
 if (yourls_is_API()) {
     $yourls_user_passwords = ['api-service' => 'fixture'];
-    $_REQUEST['signature'] = yourls_auth_signature('api-service');
+    $signature = yourls_auth_signature('api-service');
+    $params = [];
     if ($case === 'api timestamp') {
-        $_REQUEST['timestamp'] = time();
-        $_REQUEST['signature'] = hash('sha256', $_REQUEST['timestamp'] . $_REQUEST['signature']);
+        $params['timestamp'] = time();
+        $signature = hash('sha256', $params['timestamp'] . $signature);
     }
+    // YOURLS reads API credentials directly from the request superglobal.
+    // @mago-expect lint:no-request-variable
+    $_REQUEST = ['signature' => $signature] + $params;
     echo yourls_is_valid_user() === true ? YOURLS_USER : 'denied';
-    exit;
+    exit();
 }
 $_SERVER['HTTP_CF_ACCESS_AUTHENTICATED_USER_EMAIL'] = 'ignored@example.org';
 if ($case !== 'missing assertion') {
@@ -49,21 +62,22 @@ if ($case !== 'missing assertion') {
 if ($case === 'same identity') {
     yourls_set_user('test@example.org');
     echo yourls_is_valid_user() === true && yourls_auth_signature() === '' ? 'suppressed' : 'failed';
-    exit;
+    exit();
 }
+$logoutDestination = null;
 if ($case === 'logout') {
     $_GET['action'] = 'logout';
-    $_REQUEST['nonce'] = yourls_create_nonce('admin_logout', 'logout');
-    yourls_add_filter('redirect_location', static function ($location, $code) {
+    $_GET['nonce'] = yourls_create_nonce('admin_logout', user: 'logout');
+    yourls_add_filter('redirect_location', static function ($location, $code) use (&$logoutDestination) {
         if ($code === 302 && yourls_did_action('logout') && yourls_did_action('pre_setcookie')) {
-            $GLOBALS['logoutDestination'] = $location;
+            $logoutDestination = $location;
         }
         return $location;
     });
 }
 ob_start();
-register_shutdown_function(static function () {
+register_shutdown_function(static function () use (&$logoutDestination) {
     ob_end_clean();
-    echo $GLOBALS['logoutDestination'] ?? (defined('YOURLS_USER') ? YOURLS_USER : http_response_code());
+    echo $logoutDestination ?? (defined('YOURLS_USER') ? YOURLS_USER : http_response_code());
 });
 require YOURLS_INC . '/auth.php';

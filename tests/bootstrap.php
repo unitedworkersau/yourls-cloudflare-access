@@ -5,18 +5,16 @@ declare(strict_types=1);
 use UnitedWorkers\YourlsAccess\KeyFixture;
 
 if (PHP_SAPI !== 'cli') {
-    exit;
+    exit();
 }
 
 function bootstrapYourls(array $site, string $case = 'admin'): void
 {
     ['core' => $core, 'team' => $team, 'audience' => $audience] = $site;
-    global $yourls_user_passwords;
-    $yourls_user_passwords = [];
     define('YOURLS_ABSPATH', $core);
     define('YOURLS_INC', $core . '/includes');
-    define('YOURLS_PRIVATE', true);
-    define('YOURLS_SITE', 'https://example.org');
+    define('YOURLS_PRIVATE', value: true);
+    define('YOURLS_SITE', value: 'https://example.org');
     define('YOURLS_COOKIEKEY', bin2hex(random_bytes(32)));
     define('YOURLS_CF_ACCESS_TEAM_DOMAIN', $team);
     if ($case !== 'unconfigured') {
@@ -30,7 +28,7 @@ function bootstrapYourls(array $site, string $case = 'admin'): void
     require YOURLS_INC . '/functions-auth.php';
     require YOURLS_INC . '/functions-options.php';
 
-    yourls_add_filter('shunt_option_defer_md5_warning', static fn () => false);
+    yourls_add_filter('shunt_option_defer_md5_warning', static fn() => false);
 
     // Prime options inside each request so a slow test run cannot age the parent's cache.
     require_once __DIR__ . '/../vendor/autoload.php';
@@ -49,11 +47,15 @@ function bootstrapYourls(array $site, string $case = 'admin'): void
             throw new LogicException('Expected refresh to fail.');
         } catch (UnexpectedValueException $error) {
             throw $error;
-        } catch (RuntimeException) {
+        } catch (RuntimeException $failure) {
+            if (!$failure->getPrevious() instanceof Throwable) {
+                throw $failure;
+            }
+
             // The request will encounter the cooldown recorded by this refresh.
         }
     }
     foreach ($fixture->snapshot() as $name => $value) {
-        yourls_add_filter('shunt_option_' . $name, static fn () => $value);
+        yourls_add_filter('shunt_option_' . $name, static fn() => $value);
     }
 }

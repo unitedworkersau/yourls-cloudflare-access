@@ -15,7 +15,7 @@ final class YourlsKeyStore implements KeyStore
     {
         // An unchanged row (including a concurrent refresh) also returns false.
         if (!yourls_update_option($name, $value)) {
-            yourls_debug_log("Cloudflare Access could not confirm the update to $name.");
+            yourls_debug_log("Cloudflare Access could not confirm the update to {$name}.");
         }
     }
 }
