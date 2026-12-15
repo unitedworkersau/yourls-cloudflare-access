@@ -16,9 +16,10 @@
         "psr-4": {"UnitedWorkers\\YourlsAccess\\": "src/"}
     },
     "scripts": {
-        "lint": "status=0; rector process --dry-run || status=1; mago lint || status=1; mago fmt --check || status=1; exit $status",
+        "lint": "status=0; rector process --dry-run || status=1; mago lint || status=1; mago analyze || status=1; mago fmt --check || status=1; exit $status",
         "format": ["@rector", "@mago:format"],
         "mago:lint": "mago lint",
+        "mago:analyze": "mago analyze",
         "mago:format": "mago fmt",
         "mago:format:check": "mago fmt --check",
         "rector": "rector process",

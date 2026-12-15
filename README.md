@@ -63,7 +63,7 @@ Run `composer test` with PHP 8.3+. The tests generate temporary RSA keys and use
 
 Run `composer install` with development dependencies in the plugin directory. The first Mago command downloads the platform binary from GitHub.
 
-- `composer lint` runs Rector in dry-run mode, Mago lint and the Mago formatting check. It runs all three checks and exits with a nonzero status if any fail.
+- `composer lint` runs Rector in dry-run mode, Mago lint, Mago static analysis (`composer mago:analyze`) and the Mago formatting check. It runs all four checks and exits with a nonzero status if any fail.
 - `composer format` applies Rector changes followed by Mago formatting. Review the diff and run `composer test` afterward.
 
 Both commands target `plugin.php`, `src/` and `tests/` with PHP 8.3 settings.
