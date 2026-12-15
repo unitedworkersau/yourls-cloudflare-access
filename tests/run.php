@@ -7,7 +7,6 @@ namespace UnitedWorkers\YourlsAccess;
 use Firebase\JWT\JWT;
 use InvalidArgumentException;
 use RuntimeException;
-use UnexpectedValueException;
 
 if (PHP_SAPI !== 'cli') {
     exit();
@@ -24,24 +23,6 @@ function check(bool $ok, string $name): void
         throw new RuntimeException("Failed: {$name}");
     }
     echo "PASS {$name}\n";
-}
-
-function rejects(callable $action, string $name, string $expected = UnexpectedValueException::class): void
-{
-    try {
-        $action();
-    } catch (\Throwable $throwable) {
-        // The plugin maps UnexpectedValueException (a RuntimeException subclass) to 403, other failures to 503.
-        if (
-            !$throwable instanceof $expected
-            || $expected === RuntimeException::class && $throwable instanceof UnexpectedValueException
-        ) {
-            throw $throwable;
-        }
-        check(true, $name);
-        return;
-    }
-    throw new RuntimeException("Did not reject: {$name}");
 }
 
 /** @return array{\OpenSSLAsymmetricKey, array<string, string>} */
@@ -86,30 +67,32 @@ $claims = [
 ];
 $sign = static fn(array $data): string => JWT::encode($data, $private, 'RS256', 'first');
 $token = $sign($claims);
-rejects(
-    fn() => new Access('example.invalid', $aud),
-    name: 'untrusted key host',
-    expected: InvalidArgumentException::class,
+foreach ([
+    'untrusted key host' => ['example.invalid', $aud],
+    'shared Quick Tunnel issuer' => ['cf-cloudflare-quicktunnels.cloudflareaccess.com', $aud],
+    'empty audience' => [$team, ''],
+] as $reason => [$domain, $audience]) {
+    try {
+        new Access($domain, $audience);
+        throw new RuntimeException("Accepted {$reason}");
+    } catch (InvalidArgumentException) {
+        check(true, $reason);
+    }
+}
+check($access->verify('') instanceof SignInDenied, name: 'missing token');
+check($access->verify('malformed') instanceof SignInDenied, name: 'malformed token');
+check(
+    $access->verify(JWT::encode($claims, random_bytes(32), 'HS256', 'first')) instanceof SignInDenied,
+    name: 'non-RSA algorithm',
 );
-rejects(
-    fn() => new Access('cf-cloudflare-quicktunnels.cloudflareaccess.com', $aud),
-    name: 'shared Quick Tunnel issuer',
-    expected: InvalidArgumentException::class,
-);
-rejects(fn() => new Access($team, ''), name: 'empty audience', expected: InvalidArgumentException::class);
-rejects(fn() => $access->verifyAndGetEmail(''), name: 'missing token');
-rejects(fn() => $access->verifyAndGetEmail('malformed'), name: 'malformed token');
-rejects(fn() => $access->verifyAndGetEmail(JWT::encode(
-    $claims,
-    random_bytes(32),
-    'HS256',
-    'first',
-)), name: 'non-RSA algorithm');
 check($fixture->downloads === 0, name: 'invalid headers trigger no network calls');
-check($access->verifyAndGetEmail($token) === $claims['email'], name: 'signed application identity');
-check($access->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 1, name: 'reuse cached keys');
+check($access->verify($token) === $claims['email'], name: 'signed application identity');
+check($access->verify($token) === $claims['email'] && $fixture->downloads === 1, name: 'reuse cached keys');
 check(!str_contains(serialize($fixture->snapshot()), $claims['email']), name: 'no identity stored in cache');
-rejects(fn() => $access->verifyAndGetEmail(JWT::encode($claims, $next, 'RS256', 'first')), name: 'incorrect signature');
+check(
+    $access->verify(JWT::encode($claims, $next, 'RS256', 'first')) instanceof SignInDenied,
+    name: 'incorrect signature',
+);
 foreach ([
     'iss' => 'https://other.cloudflareaccess.com',
     'aud' => ['other'],
@@ -120,49 +103,38 @@ foreach ([
     'sub' => '',
     'email' => '<invalid>',
 ] as $claim => $value) {
-    rejects(fn() => $access->verifyAndGetEmail($sign([$claim => $value] + $claims)), "invalid {$claim}");
+    check($access->verify($sign([$claim => $value] + $claims)) instanceof SignInDenied, "invalid {$claim}");
 }
 foreach (['iss', 'aud', 'email', 'sub', 'type', 'exp', 'iat'] as $claim) {
     $partial = $claims;
     unset($partial[$claim]);
-    rejects(fn() => $access->verifyAndGetEmail($sign($partial)), "missing {$claim}");
+    check($access->verify($sign($partial)) instanceof SignInDenied, "missing {$claim}");
 }
 $rotated = JWT::encode($claims, $next, 'RS256', 'next');
 $fixture->now += 59;
 $fixture->keys = [$nextJwk, $jwk];
-rejects(fn() => $access->verifyAndGetEmail($rotated), name: 'unknown key at 59 seconds');
+check($access->verify($rotated) instanceof SignInDenied, name: 'unknown key at 59 seconds');
 check($fixture->downloads === 1, name: 'unknown keys respect refresh interval');
 $fixture->now++;
-check(
-    $access->verifyAndGetEmail($rotated) === $claims['email'] && $fixture->downloads === 2,
-    name: 'rotate at 60 seconds',
-);
+check($access->verify($rotated) === $claims['email'] && $fixture->downloads === 2, name: 'rotate at 60 seconds');
 
 $fixture->now += 3599;
 $fixture->status = 503;
-check(
-    $access->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 2,
-    name: 'reuse at 3599 seconds',
-);
+check($access->verify($token) === $claims['email'] && $fixture->downloads === 2, name: 'reuse at 3599 seconds');
 $fixture->now++;
-rejects(
-    fn() => $access->verifyAndGetEmail($token),
+check(
+    $access->verify($token) instanceof VerificationUnavailable,
     name: 'expired at 3600 seconds and refresh unavailable',
-    expected: RuntimeException::class,
 );
 $fixture->status = 200;
 $fixture->keys = [$nextJwk];
 $fixture->now += 59;
-rejects(
-    fn() => $access->verifyAndGetEmail($token),
-    name: 'expired keys stay unusable during cooldown',
-    expected: RuntimeException::class,
-);
+check($access->verify($token) instanceof VerificationUnavailable, name: 'expired keys stay unusable during cooldown');
 check($fixture->downloads === 3, name: 'outage suppresses repeated downloads');
 $fixture->now++;
-rejects(fn() => $access->verifyAndGetEmail($token), name: 'valid rotation retires the previous key');
+check($access->verify($token) instanceof SignInDenied, name: 'valid rotation retires the previous key');
 check(
-    $access->verifyAndGetEmail($rotated) === $claims['email'] && $fixture->downloads === 4,
+    $access->verify($rotated) === $claims['email'] && $fixture->downloads === 4,
     name: 'recover at one minute and reuse new key',
 );
 
@@ -179,33 +151,24 @@ foreach ([
 ] as $reason => $keys) {
     $fixture = new KeyFixture($team, [$jwk]);
     $access = $fixture->verifier($aud);
-    $access->verifyAndGetEmail($token);
+    check($access->verify($token) === $claims['email'], "prime keys before malformed refresh ({$reason})");
     // The original keys expire one second before the retry becomes due.
     $fixture->now += 3541;
     $fixture->keys = $keys;
-    rejects(
-        fn() => $access->verifyAndGetEmail($rotated),
+    check(
+        $access->verify($rotated) instanceof VerificationUnavailable,
         "malformed refresh fails as unavailable ({$reason})",
-        RuntimeException::class,
     );
     $fixture->keys = [$nextJwk];
-    rejects(
-        fn() => $access->verifyAndGetEmail($rotated),
-        "deny unknown key during cooldown ({$reason})",
-        RuntimeException::class,
-    );
+    check($access->verify($rotated) instanceof VerificationUnavailable, "deny unknown key during cooldown ({$reason})");
     $fixture->now += 58;
-    check($access->verifyAndGetEmail($token) === $claims['email'], "reuse good key during cooldown ({$reason})");
+    check($access->verify($token) === $claims['email'], "reuse good key during cooldown ({$reason})");
     $fixture->now++;
-    rejects(
-        fn() => $access->verifyAndGetEmail($token),
-        "preserve original expiry ({$reason})",
-        RuntimeException::class,
-    );
+    check($access->verify($token) instanceof VerificationUnavailable, "preserve original expiry ({$reason})");
     check($fixture->downloads === 2, "no retry before 60 seconds ({$reason})");
     $fixture->now++;
     check(
-        $access->verifyAndGetEmail($rotated) === $claims['email'] && $fixture->downloads === 3,
+        $access->verify($rotated) === $claims['email'] && $fixture->downloads === 3,
         "retry at 60 seconds ({$reason})",
     );
 }
@@ -213,14 +176,14 @@ foreach ([
 $fixture = new KeyFixture($team, [$jwk]);
 $access = $fixture->verifier($aud);
 $fixture->status = 503;
-rejects(fn() => $access->verifyAndGetEmail($token), name: 'first fetch unavailable', expected: RuntimeException::class);
+check($access->verify($token) instanceof VerificationUnavailable, name: 'first fetch unavailable');
 $fixture->status = 200;
 $fixture->now += 59;
-rejects(fn() => $access->verifyAndGetEmail($token), name: 'cold cache cooldown', expected: RuntimeException::class);
+check($access->verify($token) instanceof VerificationUnavailable, name: 'cold cache cooldown');
 check($fixture->downloads === 1, name: 'cold cache retries are throttled');
 $fixture->now++;
 check(
-    $access->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 2,
+    $access->verify($token) === $claims['email'] && $fixture->downloads === 2,
     name: 'recover from failed first fetch',
 );
 
@@ -228,15 +191,15 @@ $fixture = new KeyFixture($team, [$jwk]);
 $access = $fixture->verifier($aud);
 $fixture->writesToFail = 1;
 check(
-    $access->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 1,
+    $access->verify($token) === $claims['email'] && $fixture->downloads === 1,
     name: 'validated download works even if the cache write fails',
 );
 check(
-    $fixture->verifier($aud)->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 2,
+    $fixture->verifier($aud)->verify($token) === $claims['email'] && $fixture->downloads === 2,
     name: 'retry a missed cache write without a cooldown',
 );
 check(
-    $fixture->verifier($aud)->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 2,
+    $fixture->verifier($aud)->verify($token) === $claims['email'] && $fixture->downloads === 2,
     name: 'reuse persisted keys in another verifier',
 );
 
@@ -244,27 +207,23 @@ $fixture->now += 60;
 $fixture->keys = [$nextJwk];
 $fixture->writesToFail = 1;
 check(
-    $access->verifyAndGetEmail($rotated) === $claims['email'] && $fixture->downloads === 3,
+    $access->verify($rotated) === $claims['email'] && $fixture->downloads === 3,
     name: 'rotation uses the validated response on an unconfirmed update',
 );
 check(
-    $fixture->verifier($aud)->verifyAndGetEmail($rotated) === $claims['email'] && $fixture->downloads === 4,
+    $fixture->verifier($aud)->verify($rotated) === $claims['email'] && $fixture->downloads === 4,
     name: 'next request retries a missed rotation',
 );
-rejects(fn() => $access->verifyAndGetEmail($token), name: 'persisted rotation retires the previous key');
+check($access->verify($token) instanceof SignInDenied, name: 'persisted rotation retires the previous key');
 
 $fixture = new KeyFixture($team, [$jwk]);
 $access = $fixture->verifier($aud);
 $fixture->writesToFail = 1;
 $fixture->status = 503;
-rejects(
-    fn() => $access->verifyAndGetEmail($token),
-    name: 'failed retry timestamp write',
-    expected: RuntimeException::class,
-);
+check($access->verify($token) instanceof VerificationUnavailable, name: 'failed retry timestamp write');
 $fixture->status = 200;
 check(
-    $access->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 2,
+    $access->verify($token) === $claims['email'] && $fixture->downloads === 2,
     name: 'retry when no failure timestamp could be stored',
 );
 
@@ -342,8 +301,14 @@ foreach ([
     'refuse activation' => 'refused',
     'missing assertion' => '403',
     'invalid assertion' => '403',
+    'malformed payload' => '403',
+    'null payload' => '403',
     'unknown key' => '403',
-    'key outage' => '503',
+    'unknown key after refresh' => '403',
+    'failed refresh' => '503',
+    'storage failure' => '503',
+    'malformed refresh' => '503',
+    'refresh cooldown' => '503',
     'unconfigured' => '503',
     'public mode' => '503',
     'invalid audience setting' => '503',
@@ -355,7 +320,7 @@ foreach ([
     'logout' => '/cdn-cgi/access/logout',
 ] as $case => $expected) {
     $process = proc_open(
-        [PHP_BINARY, '-d', 'disable_functions=curl_exec', __DIR__ . '/request.php'],
+        [PHP_BINARY, '-d', 'disable_functions=curl_exec', '-d', 'error_log=php://stderr', __DIR__ . '/request.php'],
         [
             ['pipe', 'r'],
             ['pipe', 'w'],
@@ -374,6 +339,14 @@ foreach ([
     fclose($pipes[2]);
     if (proc_close($process) !== 0 || $actual !== $expected) {
         throw new RuntimeException("{$case} returned [{$actual}] instead of [{$expected}]. {$errors}");
+    }
+    if ($case === 'storage failure') {
+        check(
+            is_string($errors)
+            && str_contains($errors, 'verification unavailable: UnexpectedValueException')
+            && !str_contains($errors, 'Unreadable option.'),
+            name: 'log the outage class without the exception message',
+        );
     }
     check(true, "YOURLS request: {$case}");
 }

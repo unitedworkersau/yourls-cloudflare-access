@@ -6,6 +6,7 @@ namespace UnitedWorkers\YourlsAccess;
 
 use Firebase\JWT\JWT;
 use InvalidArgumentException;
+use Throwable;
 use UnexpectedValueException;
 
 final readonly class Access
@@ -28,26 +29,49 @@ final readonly class Access
         $this->issuer = 'https://' . $teamDomain;
     }
 
-    public function verifyAndGetEmail(#[\SensitiveParameter] string $token): string
+    public function verify(#[\SensitiveParameter] string $token): string|SignInDenied|VerificationUnavailable
     {
         $parts = [];
-        // Read only the key selector before verification. The issuer is always local configuration.
         if (
             strlen($token) > 16_384
-            || !preg_match('/\A([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\z/', $token, $parts)
+            || !preg_match('/\A([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\z/', $token, $parts)
         ) {
-            throw new UnexpectedValueException('Malformed assertion.');
+            return new SignInDenied();
         }
+
+        // Invalid JSON and OpenSSL failures can both raise DomainException in the decoder.
         $kid = self::keyId(json_decode(JWT::urlsafeB64Decode($parts[1])));
-        $claims = JWT::decode($token, $this->signingKeys->resolve($this->issuer, $kid));
-        return AccessClaims::verifiedEmail($claims, $this->issuer, $this->audience);
+        if ($kid === null || !json_decode(JWT::urlsafeB64Decode($parts[2])) instanceof \stdClass) {
+            return new SignInDenied();
+        }
+
+        try {
+            $key = $this->signingKeys->resolve($this->issuer, $kid);
+        } catch (UnknownSigningKey) {
+            return new SignInDenied();
+        } catch (Throwable $throwable) {
+            return new VerificationUnavailable($throwable);
+        }
+
+        try {
+            $claims = JWT::decode($token, $key);
+            return AccessClaims::verifiedEmail($claims, $this->issuer, $this->audience);
+        } catch (UnexpectedValueException) {
+            return new SignInDenied();
+        } catch (Throwable $throwable) {
+            return new VerificationUnavailable($throwable);
+        }
     }
 
-    private static function keyId(mixed $header): string
+    private static function keyId(mixed $header): ?string
     {
-        if (($header->alg ?? null) !== 'RS256' || !is_string($header->kid ?? null) || $header->kid === '') {
-            throw new UnexpectedValueException('Invalid assertion header.');
+        if (!$header instanceof \stdClass) {
+            return null;
         }
-        return $header->kid;
+        $header = (array) $header + ['alg' => null, 'kid' => null];
+        if ($header['alg'] !== 'RS256' || !is_string($header['kid']) || $header['kid'] === '') {
+            return null;
+        }
+        return $header['kid'];
     }
 }

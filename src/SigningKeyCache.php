@@ -6,7 +6,6 @@ namespace UnitedWorkers\YourlsAccess;
 
 use Firebase\JWT\Key;
 use RuntimeException;
-use UnexpectedValueException;
 
 final class SigningKeyCache
 {
@@ -25,7 +24,7 @@ final class SigningKeyCache
         $key = SigningKeySet::find($cache['keys'], $kid);
         // Limit extra requests for unknown key IDs during rotation.
         if (!$key instanceof Key && $age < self::REFRESH_INTERVAL) {
-            throw new UnexpectedValueException('Unknown signing key.');
+            throw new UnknownSigningKey();
         }
         return $key;
     }

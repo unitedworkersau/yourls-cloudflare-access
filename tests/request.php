@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+use UnitedWorkers\YourlsAccess\VerificationUnavailable;
+
+use function UnitedWorkers\YourlsAccess\authenticate;
+
 // Each case runs in its own process because YOURLS stores the current user
 // in a constant and the authentication handler terminates failed requests.
 if (PHP_SAPI !== 'cli') {
@@ -18,8 +22,8 @@ if ($input === false) {
 $request = json_decode($input, associative: true, depth: 16, flags: JSON_THROW_ON_ERROR);
 ['site' => $site, 'case' => $case] = $request;
 $yourls_user_passwords = [];
-bootstrapYourls($site, $case);
-$token = in_array($case, ['unknown key', 'key outage'], strict: true) ? $site['rotated'] : $site['token'];
+$fixture = bootstrapYourls($site, $case);
+$token = $case === 'unknown key' ? $site['rotated'] : $site['token'];
 define(match ($case) {
     'stats' => 'YOURLS_INFOS',
     'api signature', 'api timestamp' => 'YOURLS_API',
@@ -57,9 +61,57 @@ if (yourls_is_API()) {
     echo yourls_is_valid_user() === true ? (string) YOURLS_USER : 'denied';
     exit();
 }
+
+$refresh = match ($case) {
+    'unknown key after refresh' => ['status' => 200, 'keys' => [$site['jwk']]],
+    'failed refresh' => ['status' => 503, 'keys' => [$site['jwk']]],
+    'malformed refresh' => ['status' => 200, 'keys' => []],
+    'refresh cooldown' => ['status' => 503, 'keys' => [$site['jwk']], 'primeFailure' => true],
+    default => null,
+};
+if ($refresh !== null) {
+    $token = $site['rotated'];
+    $fixture->now += 60;
+    $fixture->status = $refresh['status'];
+    $fixture->keys = $refresh['keys'];
+    if ($refresh['primeFailure'] ?? false) {
+        if (!$fixture->verifier($site['audience'])->verify($token) instanceof VerificationUnavailable) {
+            throw new LogicException('Expected refresh to fail.');
+        }
+        $fixture->status = 200;
+    }
+
+    // Exercise the same YOURLS handler with the fixture clock, download and storage.
+    yourls_remove_filter(
+        'shunt_is_valid_user',
+        function_to_remove: 'UnitedWorkers\\YourlsAccess\\authenticate',
+        priority: PHP_INT_MAX,
+    );
+    yourls_add_filter(
+        'shunt_is_valid_user',
+        static fn($previous) => authenticate($previous, $fixture->signingKeys()),
+        PHP_INT_MAX,
+        accepted_args: 1,
+    );
+    register_shutdown_function(static function () use ($fixture) {
+        if ($fixture->downloads !== 2) {
+            throw new LogicException('Expected one initial download and one refresh.');
+        }
+    });
+}
 $_SERVER['HTTP_CF_ACCESS_AUTHENTICATED_USER_EMAIL'] = 'ignored@example.org';
 if ($case !== 'missing assertion') {
     $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $case === 'invalid assertion' ? 'invalid' : $token;
+}
+$invalidPayload = match ($case) {
+    'malformed payload' => '{',
+    'null payload' => ' null ',
+    default => null,
+};
+if ($invalidPayload !== null) {
+    [$header, , $signature] = explode('.', $token);
+    $payload = Firebase\JWT\JWT::urlsafeB64Encode($invalidPayload);
+    $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = "{$header}.{$payload}.{$signature}";
 }
 if ($case === 'same identity') {
     yourls_set_user('test@example.org');

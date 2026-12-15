@@ -18,7 +18,6 @@ namespace UnitedWorkers\YourlsAccess;
 
 use RuntimeException;
 use Throwable;
-use UnexpectedValueException;
 
 if (!defined('YOURLS_ABSPATH')) {
     exit();
@@ -32,7 +31,7 @@ function accessSetting(mixed $value): string
     return $value;
 }
 
-function verifiedEmail(): string
+function verifyRequest(?SigningKeys $keys = null): string|SignInDenied|VerificationUnavailable
 {
     static $email;
     if ($email !== null) {
@@ -50,35 +49,49 @@ function verifiedEmail(): string
         throw new RuntimeException('Missing Cloudflare Access configuration or dependencies.');
     }
     require_once __DIR__ . '/vendor/autoload.php';
-    $access = new Access(accessSetting(YOURLS_CF_ACCESS_TEAM_DOMAIN), accessSetting(YOURLS_CF_ACCESS_AUD));
-    return $email = $access->verifyAndGetEmail($_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] ?? '');
+    $access = new Access(
+        accessSetting(YOURLS_CF_ACCESS_TEAM_DOMAIN),
+        accessSetting(YOURLS_CF_ACCESS_AUD),
+        $keys ?? new SigningKeys(),
+    );
+    $result = $access->verify($_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] ?? '');
+    if (is_string($result)) {
+        $email = $result;
+    }
+    return $result;
 }
 
 // YOURLS includes a new plugin after plugins_loaded during activation. Refuse
 // to switch authentication until the current administrator can use Access.
 if (yourls_did_action('plugins_loaded')) {
     try {
-        verifiedEmail();
+        $verified = is_string(verifyRequest());
     } catch (Throwable) {
+        $verified = false;
+    }
+    if (!$verified) {
         throw new RuntimeException(
             'Check PHP 8.3+, private mode, Composer, team domain and AUD. Activate through the protected Access application.',
         );
     }
 }
 
-function authenticate(mixed $previous): mixed
+function authenticate(mixed $previous, ?SigningKeys $keys = null): mixed
 {
     if (yourls_is_API() || !yourls_is_admin() && !yourls_is_infos()) {
         return $previous;
     }
 
     try {
-        $email = verifiedEmail();
-    } catch (UnexpectedValueException) {
+        $email = verifyRequest($keys);
+    } catch (Throwable $throwable) {
+        unavailable($throwable::class);
+    }
+    if ($email instanceof SignInDenied) {
         deny(403, message: 'A valid Cloudflare Access sign-in is required.');
-    } catch (Throwable $error) {
-        error_log('YOURLS Cloudflare Access verification unavailable: ' . $error::class);
-        deny(503, message: 'Cloudflare Access verification is unavailable.');
+    }
+    if ($email instanceof VerificationUnavailable) {
+        unavailable($email->cause);
     }
 
     if (($_GET['action'] ?? null) === 'logout') {
@@ -128,6 +141,12 @@ function startToolsNotice(): void
             . 'Cloudflare Access sign-in does not provide a YOURLS API token.</p>';
         return substr_replace($html, $notice, $start, max(0, $end - $start));
     });
+}
+
+function unavailable(string $cause): never
+{
+    error_log('YOURLS Cloudflare Access verification unavailable: ' . $cause);
+    deny(503, message: 'Cloudflare Access verification is unavailable.');
 }
 
 function deny(int $status, string $message): never

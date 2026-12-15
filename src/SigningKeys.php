@@ -8,7 +8,6 @@ use Closure;
 use Firebase\JWT\Key;
 use RuntimeException;
 use Throwable;
-use UnexpectedValueException;
 
 final readonly class SigningKeys
 {
@@ -53,7 +52,7 @@ final readonly class SigningKeys
 
         // The validated set is authoritative for this request even if it isn't cached.
         $this->store->write(self::OPTION, ['issuer' => $issuer, 'fetched' => $now, 'keys' => $keys]);
-        return $parsed[$kid] ?? throw new UnexpectedValueException('Unknown signing key.');
+        return $parsed[$kid] ?? throw new UnknownSigningKey();
     }
 
     /** @return array{int, string|false} */

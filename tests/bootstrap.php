@@ -9,7 +9,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 /** @param array{core: string, team: string, audience: string, jwk: array<string, string>, token: string, rotated: string} $site */
-function bootstrapYourls(array $site, string $case = 'admin'): void
+function bootstrapYourls(array $site, string $case = 'admin'): KeyFixture
 {
     ['core' => $core, 'team' => $team, 'audience' => $audience] = $site;
     define('YOURLS_ABSPATH', $core);
@@ -35,28 +35,16 @@ function bootstrapYourls(array $site, string $case = 'admin'): void
     require_once __DIR__ . '/../vendor/autoload.php';
     require_once __DIR__ . '/KeyFixture.php';
     $fixture = new KeyFixture($team, [$site['jwk']]);
-    $access = $fixture->verifier($audience);
-    if ($case === 'key outage') {
-        $fixture->now -= 60;
-    }
-    $access->verifyAndGetEmail($site['token']);
-    if ($case === 'key outage') {
-        $fixture->now += 60;
-        $fixture->status = 503;
-        try {
-            $access->verifyAndGetEmail($site['rotated']);
-            throw new LogicException('Expected refresh to fail.');
-        } catch (UnexpectedValueException $error) {
-            throw $error;
-        } catch (RuntimeException $failure) {
-            if (!$failure->getPrevious() instanceof Throwable) {
-                throw $failure;
-            }
-
-            // The request will encounter the cooldown recorded by this refresh.
-        }
+    if (!is_string($fixture->verifier($audience)->verify($site['token']))) {
+        throw new LogicException('Cannot prime signing keys.');
     }
     foreach ($fixture->snapshot() as $name => $value) {
-        yourls_add_filter('shunt_option_' . $name, static fn() => $value);
+        yourls_add_filter('shunt_option_' . $name, static function () use ($case, $value) {
+            if ($case === 'storage failure') {
+                throw new UnexpectedValueException('Unreadable option.');
+            }
+            return $value;
+        });
     }
+    return $fixture;
 }
