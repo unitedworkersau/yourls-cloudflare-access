@@ -47,10 +47,12 @@ To roll back, restore a working local administrator and deactivate the plugin, o
 
 The plugin verifies the RS256 signature, key ID, issuer, audience, application token type, timestamps, subject and email on protected requests. It uses [Cloudflare's public keys](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) and caches only the public key set and source metadata in the YOURLS option `uwu_cloudflare_access_jwks` for one hour. An unknown key can trigger an earlier refresh after one minute.
 
+The plugin validates the full signing-key set before replacing the cache. After a failed download or malformed response, it records the issuer and failure time in `uwu_cloudflare_access_jwks_failure` and waits one minute before retrying. Previously cached keys work until their original expiry. Requests that need a new key receive HTTP 503 during the outage. A successful refresh immediately retires keys omitted from the new set.
+
 Missing or invalid assertions deny access. Configuration or verification service failures also deny access. No local browser password fallback, persistent YOURLS login cookie or PHP session is required. Logout clears any existing YOURLS cookie and redirects to Cloudflare's [logout endpoint](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/), which can sign the user out of other Access applications.
 
-The YOURLS API retains its own authentication. The plugin suppresses signature output for browser identities on the Tools page. Public redirects do not fetch keys.
+The YOURLS API retains its own authentication. For Cloudflare users, the Tools page replaces the signature examples with instructions to use a dedicated YOURLS service account. Signature requests for the signed-in Cloudflare identity return an empty string. Explicit requests for other accounts keep their normal YOURLS signatures. Public redirects do not fetch keys.
 
 ## Tests
 
-Run `composer test` with PHP 8.3+. The tests generate temporary RSA keys and simulate Cloudflare's key endpoint. When installed in YOURLS, the suite also runs against its real authentication and plugin hooks without connecting to the database. From a standalone checkout, point `YOURLS_ROOT` at a YOURLS source directory to enable these cases.
+Run `composer test` with PHP 8.3+. The tests generate temporary RSA keys and simulate Cloudflare's key endpoint and the passage of time to test rotation, outages and recovery. When installed in YOURLS, the suite also runs against its real authentication and plugin hooks without connecting to the database. From a standalone checkout, point `YOURLS_ROOT` at a YOURLS source directory to enable these cases.

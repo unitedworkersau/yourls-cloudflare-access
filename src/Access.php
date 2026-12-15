@@ -23,7 +23,7 @@ final class Access
         $this->issuer = 'https://' . $teamDomain;
     }
 
-    public function email(string $token): string
+    public function verifyAndGetEmail(string $token): string
     {
         // Read only the key selector before verification. The issuer is always local configuration.
         if (strlen($token) > 16384 || !preg_match('/\A([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\z/', $token, $parts)) {

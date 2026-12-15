@@ -37,7 +37,7 @@ function verifiedEmail(): string
     }
     require_once __DIR__ . '/vendor/autoload.php';
     $access = new Access(YOURLS_CF_ACCESS_TEAM_DOMAIN, YOURLS_CF_ACCESS_AUD);
-    return $email = $access->email($_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] ?? '');
+    return $email = $access->verifyAndGetEmail($_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] ?? '');
 }
 
 // YOURLS includes a new plugin after plugins_loaded during activation. Refuse
@@ -76,13 +76,40 @@ function authenticate(mixed $previous): mixed
     if (defined('YOURLS_USER') && YOURLS_USER !== $email) {
         deny(403, 'Conflicting login identity.');
     }
+    yourls_add_filter('auth_signature', __NAMESPACE__ . '\\filterSignature', PHP_INT_MAX, 2);
+    yourls_add_action('social_bookmarklet_buttons_after', __NAMESPACE__ . '\\startToolsNotice', PHP_INT_MAX);
     if (!defined('YOURLS_USER')) {
         yourls_set_user($email);
-        // The Tools page must never publish a local API credential for this identity.
-        yourls_add_filter('auth_signature', static fn (): string => '', PHP_INT_MAX);
         yourls_do_action('login');
     }
     return true;
+}
+
+function filterSignature(string $signature, string|false $username): string
+{
+    return $username === YOURLS_USER ? '' : $signature;
+}
+
+// YOURLS 1.10.6 has no hook for the API section. Buffer only the tail of Tools
+// and locate the example URL so translated headings work without changing privacy.
+function startToolsNotice(): void
+{
+    ob_start(static function (string $html): string {
+        $example = strpos($html, '/yourls-api.php?signature=');
+        if ($example === false) {
+            return $html;
+        }
+        $start = strrpos(substr($html, 0, $example), '<h2>');
+        $end = strpos($html, '</main>', $example);
+        if ($start === false || $end === false) {
+            return $html;
+        }
+        $nextHeading = strpos($html, '<h2>', $example);
+        $end = $nextHeading === false ? $end : min($end, $nextHeading);
+        $notice = '<h2>API access</h2><p>For API requests, use a dedicated service account configured in YOURLS. '
+            . 'Cloudflare Access sign-in does not provide a YOURLS API token.</p>';
+        return substr_replace($html, $notice, $start, $end - $start);
+    });
 }
 
 function deny(int $status, string $message): never

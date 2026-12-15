@@ -8,24 +8,15 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
-[$core, $case, $token, $cache] = json_decode(stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);
-define('YOURLS_ABSPATH', $core);
-define('YOURLS_INC', $core . '/includes');
-define('YOURLS_PRIVATE', true);
-define('YOURLS_SITE', 'https://example.org');
-define('YOURLS_COOKIEKEY', bin2hex(random_bytes(32)));
-define('YOURLS_CF_ACCESS_TEAM_DOMAIN', 'example.cloudflareaccess.com');
-if ($case !== 'unconfigured') {
-    define('YOURLS_CF_ACCESS_AUD', str_repeat('a', 64));
-}
-define($case === 'stats' ? 'YOURLS_INFOS' : 'YOURLS_ADMIN', true);
-$_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
-$_SERVER['HTTPS'] = 'on';
-$yourls_user_passwords = [];
-require YOURLS_INC . '/functions-plugins.php';
-require YOURLS_INC . '/functions.php';
-require YOURLS_INC . '/functions-links.php';
-require YOURLS_INC . '/functions-auth.php';
+require __DIR__ . '/bootstrap.php';
+[$core, $case, $token, $cache, $team, $aud] = json_decode(stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);
+bootstrapYourls($core, $team, $case === 'unconfigured' ? null : $aud);
+define(match ($case) {
+    'stats' => 'YOURLS_INFOS',
+    'api signature', 'api timestamp' => 'YOURLS_API',
+    default => 'YOURLS_ADMIN',
+}, true);
+
 function yourls_debug_log(string $message): string { return $message; }
 
 function yourls_get_option($name): mixed
@@ -45,9 +36,24 @@ if ($case === 'activate' || $case === 'refuse activation') {
 
 require dirname(__DIR__) . '/plugin.php';
 yourls_do_action('plugins_loaded');
+if (yourls_is_API()) {
+    $yourls_user_passwords = ['api-service' => 'fixture'];
+    $_REQUEST['signature'] = yourls_auth_signature('api-service');
+    if ($case === 'api timestamp') {
+        $_REQUEST['timestamp'] = time();
+        $_REQUEST['signature'] = hash('sha256', $_REQUEST['timestamp'] . $_REQUEST['signature']);
+    }
+    echo yourls_is_valid_user() === true ? YOURLS_USER : 'denied';
+    exit;
+}
 $_SERVER['HTTP_CF_ACCESS_AUTHENTICATED_USER_EMAIL'] = 'ignored@example.org';
 if ($case !== 'missing assertion') {
     $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $case === 'invalid assertion' ? 'invalid' : $token;
+}
+if ($case === 'same identity') {
+    yourls_set_user('test@example.org');
+    echo yourls_is_valid_user() === true && yourls_auth_signature() === '' ? 'suppressed' : 'failed';
+    exit;
 }
 if ($case === 'logout') {
     $_GET['action'] = 'logout';
