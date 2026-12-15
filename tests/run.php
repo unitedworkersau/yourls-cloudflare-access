@@ -271,30 +271,80 @@ check(
     name: 'preserve explicit service account signature',
 );
 
-// Exercise the Tools hook with the two API examples emitted by YOURLS 1.10.6.
-ob_start();
-$level = ob_get_level();
-\yourls_do_action('social_bookmarklet_buttons_after');
-echo '<h2>Prefix-n-Shorten</h2><h2>Secure passwordless API call</h2>';
-echo '<p>/yourls-api.php?signature=' . \yourls_auth_signature() . '&action=...</p>';
-echo '<p>/yourls-api.php?timestamp=123&signature=' . hash('sha256', '123' . \yourls_auth_signature()) . '</p>';
-echo '</main><footer>YOURLS</footer>';
-while (ob_get_level() > $level) {
-    ob_end_flush();
+/** @return array{string, string} */
+function runRequest(array $site, string $case, array $tools = []): array
+{
+    $pipes = [];
+    $process = proc_open(
+        [PHP_BINARY, '-d', 'disable_functions=curl_exec', '-d', 'error_log=php://stderr', __DIR__ . '/request.php'],
+        [
+            ['pipe', 'r'],
+            ['pipe', 'w'],
+            ['pipe', 'w'],
+        ],
+        $pipes,
+    );
+    if ($process === false) {
+        throw new RuntimeException("Cannot start request test: {$case}");
+    }
+    fwrite($pipes[0], json_encode(['site' => $site, 'case' => $case, 'tools' => $tools], JSON_THROW_ON_ERROR));
+    fclose($pipes[0]);
+    $actual = stream_get_contents($pipes[1]);
+    $errors = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    if (proc_close($process) !== 0 || $actual === false || $errors === false) {
+        throw new RuntimeException("Cannot render {$case}. {$errors}");
+    }
+    return [$actual, $errors];
 }
-$html = ob_get_clean();
-if ($html === false) {
-    throw new RuntimeException('Missing Tools output buffer.');
+
+$following = '<h2 id="extra">More tools</h2><p>Extra content</p>';
+foreach ([
+    'installed page' => [],
+    'translated headings' => ['translations' => [
+        'Secure passwordless API call' => 'Accès à l’API',
+        'Prefix-n-Shorten' => 'Préfixe',
+    ]],
+    'following section' => ['changes' => ['</main>' => $following . '</main>'], 'preserve' => $following],
+    'missing heading' => ['changes' => ['<h2>Secure passwordless API call</h2>' => ''], 'fallback' => true],
+    'missing example' => ['changes' => ['?signature=' => '?token='], 'fallback' => true],
+    'missing end' => ['changes' => ['</main>' => ''], 'fallback' => true],
+] as $name => $variant) {
+    [$html, $errors] = runRequest($site, case: 'tools', tools: $variant);
+    if ($errors !== '') {
+        throw new RuntimeException("Tools ({$name}) emitted warnings. {$errors}");
+    }
+    $prefix = $variant['translations']['Prefix-n-Shorten'] ?? 'Prefix-n-Shorten';
+    $beforeFooter = strstr($html, needle: '<footer', before_needle: true);
+    $expectMainEnd = ($variant['changes']['</main>'] ?? null) !== '';
+    check(
+        $beforeFooter !== false
+        && str_contains($beforeFooter, 'class="bookmarklet"')
+        && str_contains($beforeFooter, $prefix)
+        && str_contains($beforeFooter, '</main>') === $expectMainEnd
+        && str_contains($html, '</footer>'),
+        "Tools ({$name}) preserves bookmarklets, prefix instructions and footer",
+    );
+    if (($variant['preserve'] ?? null) !== null) {
+        check(str_contains($html, $variant['preserve']), name: 'preserve the following Tools section');
+    }
+    if ($variant['fallback'] ?? false) {
+        check(
+            !str_contains($html, 'service account')
+            && str_contains($html, 'yourls-api.php?timestamp=')
+            && str_contains($html, '<strong><code></code></strong>'),
+            "Tools ({$name}) keeps the original section without the browser credential",
+        );
+        continue;
+    }
+    check(
+        substr_count($html, needle: 'service account') === 1
+        && !str_contains($html, 'yourls-api.php?')
+        && !str_contains($html, 'signature='),
+        "Tools ({$name}) replaces both API examples with service account guidance",
+    );
 }
-check(
-    !str_contains($html, 'signature=') && str_contains($html, 'service account'),
-    name: 'replace both API examples with service account guidance',
-);
-check(
-    str_starts_with($html, '<h2>Prefix-n-Shorten</h2>') && str_ends_with($html, '</main><footer>YOURLS</footer>'),
-    name: 'preserve surrounding Tools content',
-);
-check(\yourls_is_private(), name: 'Tools page stays private');
 
 foreach ([
     'activate' => 'activated',
@@ -319,31 +369,13 @@ foreach ([
     'same identity' => 'suppressed',
     'logout' => '/cdn-cgi/access/logout',
 ] as $case => $expected) {
-    $process = proc_open(
-        [PHP_BINARY, '-d', 'disable_functions=curl_exec', '-d', 'error_log=php://stderr', __DIR__ . '/request.php'],
-        [
-            ['pipe', 'r'],
-            ['pipe', 'w'],
-            ['pipe', 'w'],
-        ],
-        $pipes,
-    );
-    if ($process === false) {
-        throw new RuntimeException("Cannot start request test: {$case}");
-    }
-    fwrite($pipes[0], json_encode(['site' => $site, 'case' => $case], JSON_THROW_ON_ERROR));
-    fclose($pipes[0]);
-    $actual = stream_get_contents($pipes[1]);
-    $errors = stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    if (proc_close($process) !== 0 || $actual !== $expected) {
+    [$actual, $errors] = runRequest($site, $case);
+    if ($actual !== $expected) {
         throw new RuntimeException("{$case} returned [{$actual}] instead of [{$expected}]. {$errors}");
     }
     if ($case === 'storage failure') {
         check(
-            is_string($errors)
-            && str_contains($errors, 'verification unavailable: UnexpectedValueException')
+            str_contains($errors, 'verification unavailable: UnexpectedValueException')
             && !str_contains($errors, 'Unreadable option.'),
             name: 'log the outage class without the exception message',
         );

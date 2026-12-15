@@ -53,11 +53,13 @@ After a failed download or malformed response, the plugin records the issuer and
 
 Missing or invalid assertions receive HTTP 403. This includes an unknown key ID when a fresh or successfully refreshed key set has no matching key. Configuration errors and verification outages receive HTTP 503. No local browser password fallback, persistent YOURLS login cookie or PHP session is required. Logout clears any existing YOURLS cookie and redirects to Cloudflare's [logout endpoint](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/), which can sign the user out of other Access applications.
 
-The YOURLS API retains its own authentication. For Cloudflare users, the Tools page replaces the signature examples with instructions to use a dedicated YOURLS service account. Signature requests for the signed-in Cloudflare identity return an empty string. Explicit requests for other accounts keep their normal YOURLS signatures. Public redirects do not fetch keys.
+The YOURLS API retains its own authentication. For Cloudflare users, the Tools page replaces the signature examples with instructions to use a dedicated YOURLS service account. If the Tools template changes and the plugin cannot identify the API section, it leaves the page intact. Signature requests for the signed-in Cloudflare identity still return an empty string. Explicit requests for other accounts keep their normal YOURLS signatures. Public redirects do not fetch keys.
 
 ## Tests
 
-Run `composer test` with PHP 8.3+. The tests generate temporary RSA keys and use a controlled clock, a simulated Cloudflare endpoint and in-memory storage to test rotation, expiry, failed writes and recovery. When installed in YOURLS, the suite also runs against its real authentication and plugin hooks without connecting to the database. From a standalone checkout, point `YOURLS_ROOT` at a YOURLS source directory to enable these cases.
+Run `composer test` with PHP 8.3+. The tests generate temporary RSA keys and use a controlled clock, a simulated Cloudflare endpoint and in-memory storage to test rotation, expiry, failed writes and recovery. When installed in YOURLS, the suite also runs against its real authentication and plugin hooks without connecting to the database. From a standalone checkout, point `YOURLS_ROOT` at a YOURLS installation with its Composer dependencies to enable these cases.
+
+The Tools tests render the installed `admin/tools.php` in separate PHP processes with a test configuration and a disconnected YOURLS database wrapper. They cover translated headings, adjacent sections and missing markup. They do not load the site's configuration or require a Cloudflare tunnel.
 
 ## Linting and formatting
 
@@ -68,4 +70,4 @@ Run `composer install` with development dependencies in the plugin directory. Th
 
 Both commands target `plugin.php`, `src/` and `tests/` with PHP 8.3 settings.
 
-Mago reads YOURLS function signatures from `../../../includes/functions*.php` without checking core files. For a standalone checkout, update `source.includes` in `mago.toml` to point to the matching YOURLS checkout and keep `vendor` in the list.
+Mago reads YOURLS function and database class signatures from `../../../includes/` without checking core files. For a standalone checkout, update `source.includes` in `mago.toml` to point to the matching YOURLS checkout and keep `vendor` in the list.

@@ -107,7 +107,7 @@ function authenticate(mixed $previous, ?SigningKeys $keys = null): mixed
         deny(403, message: 'Conflicting login identity.');
     }
     yourls_add_filter('auth_signature', __NAMESPACE__ . '\\filterSignature', PHP_INT_MAX, accepted_args: 2);
-    yourls_add_action('social_bookmarklet_buttons_after', __NAMESPACE__ . '\\startToolsNotice', PHP_INT_MAX);
+    yourls_add_action('social_bookmarklet_buttons_after', YourlsTools::class . '::startNotice', PHP_INT_MAX);
     if (!defined('YOURLS_USER')) {
         yourls_set_user($email);
         yourls_do_action('login');
@@ -118,29 +118,6 @@ function authenticate(mixed $previous, ?SigningKeys $keys = null): mixed
 function filterSignature(string $signature, string|false $username): string
 {
     return $username === YOURLS_USER ? '' : $signature;
-}
-
-// YOURLS 1.10.6 has no hook for the API section. Buffer only the tail of Tools
-// and locate the example URL so translated headings work without changing privacy.
-function startToolsNotice(): void
-{
-    ob_start(static function (string $html): string {
-        $example = strpos($html, needle: '/yourls-api.php?signature=');
-        if ($example === false) {
-            return $html;
-        }
-        $start = strrpos(substr($html, offset: 0, length: $example), needle: '<h2>');
-        $end = strpos($html, needle: '</main>', offset: $example);
-        if ($start === false || $end === false) {
-            return $html;
-        }
-        $nextHeading = strpos($html, needle: '<h2>', offset: $example);
-        $end = $nextHeading === false ? $end : min($end, $nextHeading);
-        $notice =
-            '<h2>API access</h2><p>For API requests, use a dedicated service account configured in YOURLS. '
-            . 'Cloudflare Access sign-in does not provide a YOURLS API token.</p>';
-        return substr_replace($html, $notice, $start, max(0, $end - $start));
-    });
 }
 
 function unavailable(string $cause): never

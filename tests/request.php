@@ -18,24 +18,28 @@ if ($input === false) {
     throw new RuntimeException('Cannot read request fixture.');
 }
 // The parent process serializes this fixture in tests/run.php.
-/** @var array{site: array{core: string, team: string, audience: string, jwk: array<string, string>, token: string, rotated: string}, case: string} $request */
+/** @var array{site: array{core: string, team: string, audience: string, jwk: array<string, string>, token: string, rotated: string}, case: string, tools: array} $request */
 $request = json_decode($input, associative: true, depth: 16, flags: JSON_THROW_ON_ERROR);
 ['site' => $site, 'case' => $case] = $request;
 $yourls_user_passwords = [];
 $fixture = bootstrapYourls($site, $case);
 $token = $case === 'unknown key' ? $site['rotated'] : $site['token'];
-define(match ($case) {
-    'stats' => 'YOURLS_INFOS',
-    'api signature', 'api timestamp' => 'YOURLS_API',
-    default => 'YOURLS_ADMIN',
-}, value: true);
 
-function yourls_debug_log(string $message): string
-{
-    return $message;
+// Tools defines YOURLS_ADMIN itself when rendering the installed page.
+if ($case !== 'tools') {
+    define(match ($case) {
+        'stats' => 'YOURLS_INFOS',
+        'api signature', 'api timestamp' => 'YOURLS_API',
+        default => 'YOURLS_ADMIN',
+    }, value: true);
 }
 
 if ($case === 'activate' || $case === 'refuse activation') {
+    function yourls_debug_log(string $message): string
+    {
+        return $message;
+    }
+
     yourls_do_action('plugins_loaded');
     if ($case === 'activate') {
         $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $token;
@@ -47,6 +51,22 @@ if ($case === 'activate' || $case === 'refuse activation') {
 
 require __DIR__ . '/../plugin.php';
 yourls_do_action('plugins_loaded');
+if ($case === 'tools') {
+    define('YOURLS_CONFIGFILE', __DIR__ . '/tools/config.php');
+    $_SERVER['HTTP_USER_AGENT'] = 'YOURLS test';
+    $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $token;
+    $serviceSignature = yourls_auth_signature('api-service');
+    require __DIR__ . '/tools/variants.php';
+    require $site['core'] . '/admin/tools.php';
+    if (!yourls_is_private() || yourls_auth_signature() !== '') {
+        throw new LogicException('Tools must stay private and suppress the browser signature.');
+    }
+    if ($serviceSignature === '' || yourls_auth_signature('api-service') !== $serviceSignature) {
+        throw new LogicException('Tools changed the service account signature.');
+    }
+    exit();
+}
+
 if (yourls_is_API()) {
     $yourls_user_passwords = ['api-service' => 'fixture'];
     $signature = yourls_auth_signature('api-service');
