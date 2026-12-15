@@ -1,0 +1,25 @@
+{
+    "name": "unitedworkersau/yourls-cloudflare-access",
+    "description": "Single sign-on for private YOURLS sites using Cloudflare Access application tokens.",
+    "type": "project",
+    "authors": [
+        {"name": "Rajan Dangi", "email": "rajan.dangi@unitedworkers.org.au"}
+    ],
+    "license": "proprietary",
+    "require": {
+        "php": "^8.3",
+        "ext-curl": "*",
+        "ext-openssl": "*",
+        "firebase/php-jwt": "^7.0"
+    },
+    "autoload": {
+        "psr-4": {"UnitedWorkers\\YourlsAccess\\": "src/"}
+    },
+    "scripts": {
+        "test": "php tests/run.php"
+    },
+    "config": {
+        "platform": {"php": "8.3.0"},
+        "allow-plugins": false
+    }
+}
