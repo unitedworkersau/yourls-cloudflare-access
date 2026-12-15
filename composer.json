@@ -16,10 +16,15 @@
         "psr-4": {"UnitedWorkers\\YourlsAccess\\": "src/"}
     },
     "scripts": {
+        "rector": "rector process",
+        "rector:check": "rector process --dry-run",
         "test": "php tests/run.php"
     },
     "config": {
         "platform": {"php": "8.3.0"},
         "allow-plugins": false
+    },
+    "require-dev": {
+        "rector/rector": "^2.9"
     }
 }
