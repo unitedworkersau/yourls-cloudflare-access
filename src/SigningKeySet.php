@@ -11,7 +11,7 @@ final class SigningKeySet
 {
     public static function find(array $keys, string $kid): ?Key
     {
-        foreach ($keys as $key) {
+        foreach (array_filter($keys, is_array(...)) as $key) {
             if (($key['kid'] ?? null) === $kid) {
                 return self::parseSigningKey($key);
             }
@@ -23,9 +23,13 @@ final class SigningKeySet
     public static function validate(array $keys): array
     {
         $parsed = [];
-        foreach ($keys as $jwk) {
-            $kid = $jwk['kid'] ?? null;
-            if (!is_string($kid) || $kid === '' || array_key_exists($kid, $parsed)) {
+        foreach (array_keys($keys) as $index) {
+            if (!is_array($keys[$index]) || !is_string($keys[$index]['kid'] ?? null)) {
+                throw new RuntimeException('Invalid signing key.');
+            }
+            $jwk = $keys[$index];
+            $kid = $jwk['kid'];
+            if ($kid === '' || array_key_exists($kid, $parsed)) {
                 throw new RuntimeException('Missing or duplicate signing key ID.');
             }
             $parsed[$kid] = self::parseSigningKey($jwk);

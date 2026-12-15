@@ -67,3 +67,5 @@ Run `composer install` with development dependencies in the plugin directory. Th
 - `composer format` applies Rector changes followed by Mago formatting. Review the diff and run `composer test` afterward.
 
 Both commands target `plugin.php`, `src/` and `tests/` with PHP 8.3 settings.
+
+Mago reads YOURLS function signatures from `../../../includes/functions*.php` without checking core files. For a standalone checkout, update `source.includes` in `mago.toml` to point to the matching YOURLS checkout and keep `vendor` in the list.

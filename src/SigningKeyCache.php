@@ -39,10 +39,14 @@ final class SigningKeyCache
 
     private static function age(array $entry, string $issuer, string $field, int $now): int
     {
-        $timestamp = $entry[$field] ?? null;
-        if (($entry['issuer'] ?? null) !== $issuer || !is_int($timestamp) || $timestamp > $now || $timestamp < 0) {
+        if (
+            ($entry['issuer'] ?? null) !== $issuer
+            || !is_int($entry[$field] ?? null)
+            || $entry[$field] > $now
+            || $entry[$field] < 0
+        ) {
             return PHP_INT_MAX;
         }
-        return $now - $timestamp;
+        return $now - $entry[$field];
     }
 }

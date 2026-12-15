@@ -17,6 +17,7 @@ final class KeyFixture implements KeyStore
     public int $downloads = 0;
     public int $status = 200;
     public int $writesToFail = 0;
+    /** @var array<string, array> */
     private array $options = [];
 
     public function __construct(
@@ -32,6 +33,7 @@ final class KeyFixture implements KeyStore
         return new Access($this->team, $audience, $keys);
     }
 
+    /** @return array{int, string} */
     private function download(string $url): array
     {
         if ($url !== "https://{$this->team}/cdn-cgi/access/certs") {
@@ -55,6 +57,7 @@ final class KeyFixture implements KeyStore
         $this->options[$name] = $value;
     }
 
+    /** @return array<string, array> */
     public function snapshot(): array
     {
         return $this->options;

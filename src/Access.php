@@ -30,6 +30,7 @@ final readonly class Access
 
     public function verifyAndGetEmail(#[\SensitiveParameter] string $token): string
     {
+        $parts = [];
         // Read only the key selector before verification. The issuer is always local configuration.
         if (
             strlen($token) > 16_384
@@ -37,13 +38,16 @@ final readonly class Access
         ) {
             throw new UnexpectedValueException('Malformed assertion.');
         }
-        $header = json_decode(JWT::urlsafeB64Decode($parts[1]));
-        $kid = $header->kid ?? null;
-        if (($header->alg ?? null) !== 'RS256' || !is_string($kid) || $kid === '') {
-            throw new UnexpectedValueException('Invalid assertion header.');
-        }
-
+        $kid = self::keyId(json_decode(JWT::urlsafeB64Decode($parts[1])));
         $claims = JWT::decode($token, $this->signingKeys->resolve($this->issuer, $kid));
         return AccessClaims::verifiedEmail($claims, $this->issuer, $this->audience);
+    }
+
+    private static function keyId(mixed $header): string
+    {
+        if (($header->alg ?? null) !== 'RS256' || !is_string($header->kid ?? null) || $header->kid === '') {
+            throw new UnexpectedValueException('Invalid assertion header.');
+        }
+        return $header->kid;
     }
 }

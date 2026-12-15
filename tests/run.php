@@ -44,10 +44,17 @@ function rejects(callable $action, string $name, string $expected = UnexpectedVa
     throw new RuntimeException("Did not reject: {$name}");
 }
 
+/** @return array{\OpenSSLAsymmetricKey, array<string, string>} */
 function keyPair(string $kid): array
 {
     $private = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
-    $rsa = openssl_pkey_get_details($private)['rsa'];
+    if (!$private instanceof \OpenSSLAsymmetricKey) {
+        throw new RuntimeException('Unable to generate RSA test key.');
+    }
+    $rsa = openssl_pkey_get_details($private)['rsa'] ?? null;
+    if (!is_string($rsa['n'] ?? null) || !is_string($rsa['e'] ?? null)) {
+        throw new RuntimeException('Missing RSA test key parameters.');
+    }
     return [
         $private,
         [
@@ -161,6 +168,8 @@ check(
 
 foreach ([
     'empty object' => [[]],
+    'non-object key alongside a usable key' => [$nextJwk, false],
+    'numeric key ID' => [['kid' => 42] + $jwk],
     'missing exponent alongside a usable key' => [$nextJwk, array_diff_key($jwk, ['e' => true])],
     'unsupported signing key' => [['alg' => 'RS512'] + $jwk],
     'invalid modulus' => [['n' => 'invalid!'] + $jwk],
@@ -315,6 +324,9 @@ while (ob_get_level() > $level) {
     ob_end_flush();
 }
 $html = ob_get_clean();
+if ($html === false) {
+    throw new RuntimeException('Missing Tools output buffer.');
+}
 check(
     !str_contains($html, 'signature=') && str_contains($html, 'service account'),
     name: 'replace both API examples with service account guidance',
@@ -333,6 +345,8 @@ foreach ([
     'unknown key' => '403',
     'key outage' => '503',
     'unconfigured' => '503',
+    'public mode' => '503',
+    'invalid audience setting' => '503',
     'admin' => $claims['email'],
     'stats' => $claims['email'],
     'api signature' => 'api-service',
@@ -349,6 +363,9 @@ foreach ([
         ],
         $pipes,
     );
+    if ($process === false) {
+        throw new RuntimeException("Cannot start request test: {$case}");
+    }
     fwrite($pipes[0], json_encode(['site' => $site, 'case' => $case], JSON_THROW_ON_ERROR));
     fclose($pipes[0]);
     $actual = stream_get_contents($pipes[1]);

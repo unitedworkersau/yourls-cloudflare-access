@@ -8,17 +8,18 @@ if (PHP_SAPI !== 'cli') {
     exit();
 }
 
+/** @param array{core: string, team: string, audience: string, jwk: array<string, string>, token: string, rotated: string} $site */
 function bootstrapYourls(array $site, string $case = 'admin'): void
 {
     ['core' => $core, 'team' => $team, 'audience' => $audience] = $site;
     define('YOURLS_ABSPATH', $core);
     define('YOURLS_INC', $core . '/includes');
-    define('YOURLS_PRIVATE', value: true);
+    define('YOURLS_PRIVATE', value: $case !== 'public mode');
     define('YOURLS_SITE', value: 'https://example.org');
     define('YOURLS_COOKIEKEY', bin2hex(random_bytes(32)));
     define('YOURLS_CF_ACCESS_TEAM_DOMAIN', $team);
     if ($case !== 'unconfigured') {
-        define('YOURLS_CF_ACCESS_AUD', $audience);
+        define('YOURLS_CF_ACCESS_AUD', $case === 'invalid audience setting' ? [] : $audience);
     }
     $_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
     $_SERVER['HTTPS'] = 'on';

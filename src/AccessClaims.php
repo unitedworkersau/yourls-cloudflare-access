@@ -20,7 +20,6 @@ final class AccessClaims
             'iat' => null,
             'sub' => null,
         ];
-        $email = $claims['email'];
         $now = time();
         if (
             $claims['iss'] !== $issuer
@@ -33,14 +32,14 @@ final class AccessClaims
             || $claims['iat'] > $now
             || !is_string($claims['sub'])
             || $claims['sub'] === ''
-            || !is_string($email)
-            || !filter_var($email, FILTER_VALIDATE_EMAIL)
+            || !is_string($claims['email'])
+            || !filter_var($claims['email'], FILTER_VALIDATE_EMAIL)
             // YOURLS renders YOURLS_USER in the menu without escaping.
-            || strpbrk($email, characters: '<>"') !== false
+            || strpbrk($claims['email'], characters: '<>"') !== false
         ) {
             throw new UnexpectedValueException('Invalid Access identity.');
         }
 
-        return $email;
+        return $claims['email'];
     }
 }

@@ -24,6 +24,14 @@ if (!defined('YOURLS_ABSPATH')) {
     exit();
 }
 
+function accessSetting(mixed $value): string
+{
+    if (!is_string($value)) {
+        throw new RuntimeException('Cloudflare Access settings must be strings.');
+    }
+    return $value;
+}
+
 function verifiedEmail(): string
 {
     static $email;
@@ -42,7 +50,7 @@ function verifiedEmail(): string
         throw new RuntimeException('Missing Cloudflare Access configuration or dependencies.');
     }
     require_once __DIR__ . '/vendor/autoload.php';
-    $access = new Access(YOURLS_CF_ACCESS_TEAM_DOMAIN, YOURLS_CF_ACCESS_AUD);
+    $access = new Access(accessSetting(YOURLS_CF_ACCESS_TEAM_DOMAIN), accessSetting(YOURLS_CF_ACCESS_AUD));
     return $email = $access->verifyAndGetEmail($_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] ?? '');
 }
 
@@ -74,7 +82,8 @@ function authenticate(mixed $previous): mixed
     }
 
     if (($_GET['action'] ?? null) === 'logout') {
-        yourls_verify_nonce('admin_logout', $_POST['nonce'] ?? $_GET['nonce'] ?? '', user: 'logout');
+        $nonce = $_POST['nonce'] ?? $_GET['nonce'] ?? '';
+        yourls_verify_nonce('admin_logout', is_string($nonce) ? $nonce : '', user: 'logout');
         yourls_do_action('logout');
         yourls_store_cookie('');
         yourls_redirect('/cdn-cgi/access/logout', code: 302);
@@ -117,7 +126,7 @@ function startToolsNotice(): void
         $notice =
             '<h2>API access</h2><p>For API requests, use a dedicated service account configured in YOURLS. '
             . 'Cloudflare Access sign-in does not provide a YOURLS API token.</p>';
-        return substr_replace($html, $notice, $start, $end - $start);
+        return substr_replace($html, $notice, $start, max(0, $end - $start));
     });
 }
 
@@ -130,7 +139,12 @@ function deny(int $status, string $message): never
 }
 
 // Keep the admin protected even if private mode is accidentally changed later.
-yourls_add_filter('is_private', static fn($private) => yourls_is_admin() || $private, PHP_INT_MAX, accepted_args: 1);
+yourls_add_filter(
+    'is_private',
+    static fn($private) => yourls_is_admin() ? true : $private,
+    PHP_INT_MAX,
+    accepted_args: 1,
+);
 
 // Load the verifier lazily so public redirects never need Composer or a key fetch.
 yourls_add_filter('shunt_is_valid_user', __NAMESPACE__ . '\\authenticate', PHP_INT_MAX, accepted_args: 1);

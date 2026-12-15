@@ -16,8 +16,11 @@ final class RsaSigningKey
         // The JWT decoder accepts non-strict Base64. Check both RSA integers
         // before a malformed key can displace a working one.
         foreach (['n', 'e'] as $field) {
-            $value = $jwk[$field] ?? null;
-            $bytes = is_string($value) ? JWT::urlsafeB64Decode($value) : '';
+            if (!is_string($jwk[$field] ?? null)) {
+                throw new RuntimeException('Missing RSA signing key parameter.');
+            }
+            $value = $jwk[$field];
+            $bytes = JWT::urlsafeB64Decode($value);
             if (
                 $bytes === ''
                 || $bytes[0] === "\0"
@@ -29,7 +32,14 @@ final class RsaSigningKey
             }
         }
         $key = JWK::parseKey($jwk, 'RS256');
-        $details = $key instanceof Key ? openssl_pkey_get_details($key->getKeyMaterial()) : false;
+        if (!$key instanceof Key) {
+            throw new RuntimeException('Unsupported RSA signing key.');
+        }
+        $material = $key->getKeyMaterial();
+        if (!$material instanceof \OpenSSLAsymmetricKey) {
+            throw new RuntimeException('Invalid RSA signing key material.');
+        }
+        $details = openssl_pkey_get_details($material);
         if (($details['bits'] ?? 0) < 2048) {
             throw new RuntimeException('Unusable RSA signing key.');
         }

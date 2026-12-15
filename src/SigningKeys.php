@@ -15,7 +15,9 @@ final readonly class SigningKeys
     private const string OPTION = 'uwu_cloudflare_access_jwks';
     private const string FAILURE_OPTION = 'uwu_cloudflare_access_jwks_failure';
 
+    /** @var Closure(): int */
     private Closure $clock;
+    /** @var Closure(string): array{int, string|false} */
     private Closure $download;
 
     /**
@@ -54,9 +56,13 @@ final readonly class SigningKeys
         return $parsed[$kid] ?? throw new UnexpectedValueException('Unknown signing key.');
     }
 
+    /** @return array{int, string|false} */
     private static function httpGet(string $url): array
     {
         $curl = curl_init($url);
+        if (!$curl instanceof \CurlHandle) {
+            throw new RuntimeException('Unable to initialize signing key request.');
+        }
         curl_setopt_array($curl, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => false,
@@ -65,7 +71,9 @@ final readonly class SigningKeys
             CURLOPT_MAXFILESIZE => 131_072,
         ]);
         $body = curl_exec($curl);
-        return [curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $body];
+        /** @var int $status */
+        $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+        return [$status, is_string($body) ? $body : false];
     }
 
     private function fetchKeys(string $issuer): array
@@ -74,7 +82,13 @@ final readonly class SigningKeys
         if (!is_string($body) || $status !== 200) {
             throw new RuntimeException('Unable to fetch signing keys.');
         }
-        $keys = json_decode($body, associative: true, depth: 12, flags: JSON_THROW_ON_ERROR)['keys'] ?? null;
+        return self::keyList(
+            json_decode($body, associative: true, depth: 12, flags: JSON_THROW_ON_ERROR)['keys'] ?? null,
+        );
+    }
+
+    private static function keyList(mixed $keys): array
+    {
         if (!is_array($keys) || !$keys || !array_is_list($keys)) {
             throw new RuntimeException('Invalid signing keys.');
         }
