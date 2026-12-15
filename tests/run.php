@@ -13,7 +13,7 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
-require dirname(__DIR__) . '/vendor/autoload.php';
+require __DIR__ . '/../vendor/autoload.php';
 require __DIR__ . '/KeyFixture.php';
 
 function check(bool $ok, string $name): void
@@ -28,10 +28,10 @@ function rejects(callable $action, string $name, string $expected = UnexpectedVa
 {
     try {
         $action();
-    } catch (\Throwable $e) {
+    } catch (\Throwable $throwable) {
         // The plugin maps UnexpectedValueException (a RuntimeException subclass) to 403, other failures to 503.
-        if (!$e instanceof $expected || ($expected === RuntimeException::class && $e instanceof UnexpectedValueException)) {
-            throw $e;
+        if (!$throwable instanceof $expected || ($expected === RuntimeException::class && $throwable instanceof UnexpectedValueException)) {
+            throw $throwable;
         }
         check(true, $name);
         return;
@@ -177,7 +177,7 @@ $site = [
     'jwk' => $jwk, 'token' => $token, 'rotated' => $rotated,
 ];
 bootstrapYourls($site);
-require dirname(__DIR__) . '/plugin.php';
+require __DIR__ . '/../plugin.php';
 \yourls_do_action('plugins_loaded');
 $default = \yourls_shunt_default();
 $auth = static fn () => \yourls_apply_filter('shunt_is_valid_user', $default);

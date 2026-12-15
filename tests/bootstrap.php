@@ -33,7 +33,7 @@ function bootstrapYourls(array $site, string $case = 'admin'): void
     yourls_add_filter('shunt_option_defer_md5_warning', static fn () => false);
 
     // Prime options inside each request so a slow test run cannot age the parent's cache.
-    require_once dirname(__DIR__) . '/vendor/autoload.php';
+    require_once __DIR__ . '/../vendor/autoload.php';
     require_once __DIR__ . '/KeyFixture.php';
     $fixture = new KeyFixture($team, [$site['jwk']]);
     $access = $fixture->verifier($audience);

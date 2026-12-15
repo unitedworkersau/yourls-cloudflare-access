@@ -8,14 +8,14 @@ use Firebase\JWT\JWT;
 use InvalidArgumentException;
 use UnexpectedValueException;
 
-final class Access
+final readonly class Access
 {
-    private readonly string $issuer;
+    private string $issuer;
 
     public function __construct(
         string $teamDomain,
-        private readonly string $audience,
-        private readonly SigningKeys $signingKeys = new SigningKeys(),
+        private string $audience,
+        private SigningKeys $signingKeys = new SigningKeys(),
     ) {
         if (!preg_match('/\A[a-z0-9][a-z0-9-]{0,62}\.cloudflareaccess\.com\z/', $teamDomain)
             || $teamDomain === 'cf-cloudflare-quicktunnels.cloudflareaccess.com'

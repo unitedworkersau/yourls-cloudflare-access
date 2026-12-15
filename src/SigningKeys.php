@@ -14,10 +14,10 @@ use UnexpectedValueException;
 
 final readonly class SigningKeys
 {
-    private const OPTION = 'uwu_cloudflare_access_jwks';
-    private const FAILURE_OPTION = 'uwu_cloudflare_access_jwks_failure';
-    private const TTL = 3600;
-    private const REFRESH_INTERVAL = 60;
+    private const string OPTION = 'uwu_cloudflare_access_jwks';
+    private const string FAILURE_OPTION = 'uwu_cloudflare_access_jwks_failure';
+    private const int TTL = 3600;
+    private const int REFRESH_INTERVAL = 60;
 
     private Closure $clock;
     private Closure $download;
@@ -44,7 +44,7 @@ final readonly class SigningKeys
             $age = $now - $cache['fetched'];
             if ($age >= 0 && $age < self::TTL) {
                 $key = self::find($cache['keys'], $kid);
-                if ($key !== null) {
+                if ($key instanceof \Firebase\JWT\Key) {
                     return $key;
                 }
                 // Limit extra requests for unknown key IDs during rotation.
@@ -64,9 +64,9 @@ final readonly class SigningKeys
         try {
             $keys = $this->fetchKeys($issuer);
             $parsed = self::validate($keys);
-        } catch (Throwable $error) {
+        } catch (Throwable $throwable) {
             $this->store->write(self::FAILURE_OPTION, ['issuer' => $issuer, 'at' => ($this->clock)()]);
-            throw new RuntimeException('Unable to refresh signing keys.', 0, $error);
+            throw new RuntimeException('Unable to refresh signing keys.', 0, $throwable);
         }
 
         // The validated set is authoritative for this request even if it isn't cached.
@@ -115,7 +115,7 @@ final readonly class SigningKeys
             }
         }
         $key = JWK::parseKey($jwk, 'RS256');
-        $details = $key === null ? false : openssl_pkey_get_details($key->getKeyMaterial());
+        $details = $key instanceof \Firebase\JWT\Key ? openssl_pkey_get_details($key->getKeyMaterial()) : false;
         if (($details['bits'] ?? 0) < 2048) {
             throw new RuntimeException('Unusable RSA signing key.');
         }

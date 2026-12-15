@@ -25,12 +25,12 @@ if ($case === 'activate' || $case === 'refuse activation') {
     if ($case === 'activate') {
         $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $token;
     }
-    $result = yourls_include_file_sandbox(dirname(__DIR__) . '/plugin.php');
+    $result = yourls_include_file_sandbox(__DIR__ . '/../plugin.php');
     echo $result === true ? 'activated' : 'refused';
     exit;
 }
 
-require dirname(__DIR__) . '/plugin.php';
+require __DIR__ . '/../plugin.php';
 yourls_do_action('plugins_loaded');
 if (yourls_is_API()) {
     $yourls_user_passwords = ['api-service' => 'fixture'];
