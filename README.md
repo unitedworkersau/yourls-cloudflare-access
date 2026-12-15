@@ -2,10 +2,6 @@
 
 Sign in once through Cloudflare Access. After Cloudflare verifies the user, YOURLS opens the admin dashboard under the email address in the signed application token. Staff accounts and the list of approved emails live in Cloudflare.
 
-**Author** Rajan Dangi <rajan.dangi@unitedworkers.org.au>
-
-**Licence** Proprietary. See [LICENSE](LICENSE).
-
 ## Requirements
 
 - Private YOURLS installation, tested with YOURLS 1.10.6.
@@ -45,29 +41,17 @@ To roll back, restore a working local administrator and deactivate the plugin, o
 
 ## Request handling
 
-The plugin verifies the RS256 signature, key ID, issuer, audience, application token type, timestamps, subject and email on protected requests. It uses [Cloudflare's public keys](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) and caches only the public key set and source metadata in the YOURLS option `uwu_cloudflare_access_jwks` for one hour. An unknown key can trigger an earlier refresh after one minute.
-
-The plugin validates the full signing-key set before replacing the cache. The current request uses the validated set immediately, including any key retirements. If YOURLS does not save the set, subsequent requests use the previous cache until it expires or a refresh succeeds. An empty cache triggers another download.
-
-After a failed download or malformed response, the plugin records the issuer and failure time in `uwu_cloudflare_access_jwks_failure` and waits one minute before retrying. If YOURLS cannot save the failure time, the next request that needs a refresh retries immediately. Previously cached keys work until their original expiry. Requests that need a new key receive HTTP 503 during the outage.
-
-Missing or invalid assertions receive HTTP 403. This includes an unknown key ID when a fresh or successfully refreshed key set has no matching key. Configuration errors and verification outages receive HTTP 503. No local browser password fallback, persistent YOURLS login cookie or PHP session is required. Logout clears any existing YOURLS cookie and redirects to Cloudflare's [logout endpoint](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/), which can sign the user out of other Access applications.
-
-The YOURLS API retains its own authentication. For Cloudflare users, the Tools page replaces the signature examples with instructions to use a dedicated YOURLS service account. If the Tools template changes and the plugin cannot identify the API section, it leaves the page intact. Signature requests for the signed-in Cloudflare identity still return an empty string. Explicit requests for other accounts keep their normal YOURLS signatures. Public redirects do not fetch keys.
+See the [architecture diagrams](architecture.md) for request routing, token verification, signing-key refresh, and how the Tools page handles API credentials.
 
 ## Tests
 
-Run `composer test` with PHP 8.3+. The tests generate temporary RSA keys and use a controlled clock, a simulated Cloudflare endpoint and in-memory storage to test rotation, expiry, failed writes and recovery. When installed in YOURLS, the suite also runs against its real authentication and plugin hooks without connecting to the database. From a standalone checkout, point `YOURLS_ROOT` at a YOURLS installation with its Composer dependencies to enable these cases.
-
-The Tools tests render the installed `admin/tools.php` in separate PHP processes with a test configuration and a disconnected YOURLS database wrapper. They cover translated headings, adjacent sections and missing markup. They do not load the site's configuration or require a Cloudflare tunnel.
+Run `composer test` from the plugin directory. For a standalone checkout, set `YOURLS_ROOT` to a YOURLS installation with its Composer dependencies to enable integration tests.
 
 ## Linting and formatting
 
-Run `composer install` with development dependencies in the plugin directory. The first Mago command downloads the platform binary from GitHub.
+Run `composer install` in the plugin directory.
 
-- `composer lint` runs Rector in dry-run mode, Mago lint, Mago static analysis (`composer mago:analyze`) and the Mago formatting check. It runs all four checks and exits with a nonzero status if any fail.
-- `composer format` applies Rector changes followed by Mago formatting. Review the diff and run `composer test` afterward.
+- `composer lint` runs Rector and Mago checks without changing files.
+- `composer format` applies Rector fixes and Mago formatting. Review the diff and run `composer test`.
 
-Both commands target `plugin.php`, `src/` and `tests/` with PHP 8.3 settings.
-
-Mago reads YOURLS function and database class signatures from `../../../includes/` without checking core files. For a standalone checkout, update `source.includes` in `mago.toml` to point to the matching YOURLS checkout and keep `vendor` in the list.
+For standalone checkouts, update the YOURLS paths in `mago.toml` under `source.includes` and keep `vendor`.
