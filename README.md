@@ -59,8 +59,11 @@ The YOURLS API retains its own authentication. For Cloudflare users, the Tools p
 
 Run `composer test` with PHP 8.3+. The tests generate temporary RSA keys and use a controlled clock, a simulated Cloudflare endpoint and in-memory storage to test rotation, expiry, failed writes and recovery. When installed in YOURLS, the suite also runs against its real authentication and plugin hooks without connecting to the database. From a standalone checkout, point `YOURLS_ROOT` at a YOURLS source directory to enable these cases.
 
-## Rector
+## Linting and formatting
 
-Run `composer install` with development dependencies in the plugin directory. Use `composer rector:check` to preview the full dead code, code quality and coding style sets alongside PHP upgrade rules through PHP 8.3 for `plugin.php`, `src/` and `tests/`. A dry run exits with code 2 when changes are available.
+Run `composer install` with development dependencies in the plugin directory. The first Mago command downloads the platform binary from GitHub.
 
-Run `composer rector` to apply the changes, then review the diff and run `composer test`.
+- `composer lint` runs Rector in dry-run mode, Mago lint and the Mago formatting check. It runs all three checks and exits with a nonzero status if any fail.
+- `composer format` applies Rector changes followed by Mago formatting. Review the diff and run `composer test` afterward.
+
+Both commands target `plugin.php`, `src/` and `tests/` with PHP 8.3 settings.

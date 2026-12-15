@@ -1,0 +1,5 @@
+php-version = "8.3"
+
+[source]
+paths = ["plugin.php", "src", "tests"]
+includes = ["vendor"]

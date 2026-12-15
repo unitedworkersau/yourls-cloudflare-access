@@ -16,6 +16,11 @@
         "psr-4": {"UnitedWorkers\\YourlsAccess\\": "src/"}
     },
     "scripts": {
+        "lint": "status=0; rector process --dry-run || status=1; mago lint || status=1; mago fmt --check || status=1; exit $status",
+        "format": ["@rector", "@mago:format"],
+        "mago:lint": "mago lint",
+        "mago:format": "mago fmt",
+        "mago:format:check": "mago fmt --check",
         "rector": "rector process",
         "rector:check": "rector process --dry-run",
         "test": "php tests/run.php"
@@ -25,6 +30,7 @@
         "allow-plugins": false
     },
     "require-dev": {
-        "rector/rector": "^2.9"
+        "rector/rector": "^2.9",
+        "carthage-software/mago": "1.66.3"
     }
 }
