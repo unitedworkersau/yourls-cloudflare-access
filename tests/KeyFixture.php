@@ -1,0 +1,60 @@
+<?php
+
+declare(strict_types=1);
+
+namespace UnitedWorkers\YourlsAccess;
+
+use LogicException;
+
+if (PHP_SAPI !== 'cli') {
+    exit;
+}
+
+// Only the signing-key clock advances. JWT claims still use the system clock.
+final class KeyFixture implements KeyStore
+{
+    public int $now;
+    public int $downloads = 0;
+    public int $status = 200;
+    public int $writesToFail = 0;
+    private array $options = [];
+
+    public function __construct(private readonly string $team, public array $keys)
+    {
+        $this->now = time();
+    }
+
+    public function verifier(string $audience): Access
+    {
+        $keys = new SigningKeys($this, fn () => $this->now, $this->download(...));
+        return new Access($this->team, $audience, $keys);
+    }
+
+    private function download(string $url): array
+    {
+        if ($url !== "https://$this->team/cdn-cgi/access/certs") {
+            throw new LogicException('Unexpected key source');
+        }
+        ++$this->downloads;
+        return [$this->status, json_encode(['keys' => $this->keys], JSON_THROW_ON_ERROR)];
+    }
+
+    public function read(string $name): mixed
+    {
+        return $this->options[$name] ?? false;
+    }
+
+    public function write(string $name, array $value): void
+    {
+        if ($this->writesToFail > 0) {
+            --$this->writesToFail;
+            return;
+        }
+        $this->options[$name] = $value;
+    }
+
+    public function snapshot(): array
+    {
+        return $this->options;
+    }
+}

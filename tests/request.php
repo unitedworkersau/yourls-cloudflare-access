@@ -9,8 +9,9 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require __DIR__ . '/bootstrap.php';
-[$core, $case, $token, $cache, $team, $aud] = json_decode(stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);
-bootstrapYourls($core, $team, $case === 'unconfigured' ? null : $aud);
+['site' => $site, 'case' => $case] = json_decode(stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);
+bootstrapYourls($site, $case);
+$token = in_array($case, ['unknown key', 'key outage'], true) ? $site['rotated'] : $site['token'];
 define(match ($case) {
     'stats' => 'YOURLS_INFOS',
     'api signature', 'api timestamp' => 'YOURLS_API',
@@ -18,11 +19,6 @@ define(match ($case) {
 }, true);
 
 function yourls_debug_log(string $message): string { return $message; }
-
-function yourls_get_option($name): mixed
-{
-    return $name === 'uwu_cloudflare_access_jwks' ? $GLOBALS['cache'] : false;
-}
 
 if ($case === 'activate' || $case === 'refuse activation') {
     yourls_do_action('plugins_loaded');

@@ -14,6 +14,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 require dirname(__DIR__) . '/vendor/autoload.php';
+require __DIR__ . '/KeyFixture.php';
 
 function check(bool $ok, string $name): void
 {
@@ -38,40 +39,7 @@ function rejects(callable $action, string $name, string $expected = UnexpectedVa
     throw new RuntimeException("Did not reject: $name");
 }
 
-// Control the plugin clock without sleeping or altering the JWT library's clock.
-function time(): int
-{
-    return $GLOBALS['now'];
-}
-
-// Sign and verify with temporary RSA keys. Simulate the network and YOURLS storage.
-function curl_exec($curl): string
-{
-    global $downloads, $response, $team;
-    ++$downloads;
-    if (\curl_getinfo($curl, CURLINFO_EFFECTIVE_URL) !== "https://$team/cdn-cgi/access/certs") {
-        throw new \LogicException('Unexpected key source');
-    }
-    return json_encode($response, JSON_THROW_ON_ERROR);
-}
-
-function curl_getinfo($curl, $field): int
-{
-    return $GLOBALS['status'];
-}
-
-function yourls_get_option($name): mixed
-{
-    return $GLOBALS['options'][$name] ?? false;
-}
-
-function yourls_update_option($name, $value): bool
-{
-    $GLOBALS['options'][$name] = $value;
-    return true;
-}
-
-function fixture(string $kid): array
+function keyPair(string $kid): array
 {
     $private = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
     $rsa = openssl_pkey_get_details($private)['rsa'];
@@ -81,15 +49,12 @@ function fixture(string $kid): array
     ]];
 }
 
-$now = \time();
-$downloads = 0;
-$status = 200;
-[$private, $jwk] = fixture('first');
-[$next, $nextJwk] = fixture('next');
-$response = ['keys' => [$jwk]];
+[$private, $jwk] = keyPair('first');
+[$next, $nextJwk] = keyPair('next');
 $aud = str_repeat('a', 64);
 $team = 'example.cloudflareaccess.com';
-$access = new Access($team, $aud);
+$fixture = new KeyFixture($team, [$jwk]);
+$access = $fixture->verifier($aud);
 $claims = [
     'iss' => "https://$team", 'aud' => [$aud], 'type' => 'app', 'sub' => 'test-user',
     'email' => 'test@example.org', 'iat' => time(), 'nbf' => time() - 1, 'exp' => time() + 900,
@@ -102,10 +67,10 @@ rejects(fn () => new Access($team, ''), 'empty audience', InvalidArgumentExcepti
 rejects(fn () => $access->verifyAndGetEmail(''), 'missing token');
 rejects(fn () => $access->verifyAndGetEmail('malformed'), 'malformed token');
 rejects(fn () => $access->verifyAndGetEmail(JWT::encode($claims, random_bytes(32), 'HS256', 'first')), 'non-RSA algorithm');
-check($downloads === 0, 'invalid headers trigger no network calls');
+check($fixture->downloads === 0, 'invalid headers trigger no network calls');
 check($access->verifyAndGetEmail($token) === $claims['email'], 'signed application identity');
-check($access->verifyAndGetEmail($token) === $claims['email'] && $downloads === 1, 'reuse cached keys');
-check(!str_contains(serialize($options), $claims['email']), 'no identity stored in cache');
+check($access->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 1, 'reuse cached keys');
+check(!str_contains(serialize($fixture->snapshot()), $claims['email']), 'no identity stored in cache');
 rejects(fn () => $access->verifyAndGetEmail(JWT::encode($claims, $next, 'RS256', 'first')), 'incorrect signature');
 foreach ([
     'iss' => 'https://other.cloudflareaccess.com', 'aud' => ['other'], 'exp' => time() - 1,
@@ -119,10 +84,27 @@ foreach (['iss', 'aud', 'email', 'sub', 'type', 'exp', 'iat'] as $claim) {
     rejects(fn () => $access->verifyAndGetEmail($sign($partial)), "missing $claim");
 }
 $rotated = JWT::encode($claims, $next, 'RS256', 'next');
-rejects(fn () => $access->verifyAndGetEmail($rotated), 'unknown key');
-check($downloads === 1, 'unknown keys respect refresh interval');
-$option = 'uwu_cloudflare_access_jwks';
-$original = $options[$option];
+$fixture->now += 59;
+$fixture->keys = [$nextJwk, $jwk];
+rejects(fn () => $access->verifyAndGetEmail($rotated), 'unknown key at 59 seconds');
+check($fixture->downloads === 1, 'unknown keys respect refresh interval');
+$fixture->now++;
+check($access->verifyAndGetEmail($rotated) === $claims['email'] && $fixture->downloads === 2, 'rotate at 60 seconds');
+
+$fixture->now += 3599;
+$fixture->status = 503;
+check($access->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 2, 'reuse at 3599 seconds');
+$fixture->now++;
+rejects(fn () => $access->verifyAndGetEmail($token), 'expired at 3600 seconds and refresh unavailable', RuntimeException::class);
+$fixture->status = 200;
+$fixture->keys = [$nextJwk];
+$fixture->now += 59;
+rejects(fn () => $access->verifyAndGetEmail($token), 'expired keys stay unusable during cooldown', RuntimeException::class);
+check($fixture->downloads === 3, 'outage suppresses repeated downloads');
+$fixture->now++;
+rejects(fn () => $access->verifyAndGetEmail($token), 'valid rotation retires the previous key');
+check($access->verifyAndGetEmail($rotated) === $claims['email'] && $fixture->downloads === 4, 'recover at one minute and reuse new key');
+
 foreach ([
     'empty object' => [[]],
     'missing exponent alongside a usable key' => [$nextJwk, array_diff_key($jwk, ['e' => true])],
@@ -132,42 +114,56 @@ foreach ([
     'undersized modulus' => [['n' => 'Aw'] + $jwk],
     'duplicate key IDs' => [$jwk, $jwk],
 ] as $reason => $keys) {
-    $now += 61;
-    $response = ['keys' => $keys];
-    $before = $downloads;
+    $fixture = new KeyFixture($team, [$jwk]);
+    $access = $fixture->verifier($aud);
+    $access->verifyAndGetEmail($token);
+    // The original keys expire one second before the retry becomes due.
+    $fixture->now += 3541;
+    $fixture->keys = $keys;
     rejects(fn () => $access->verifyAndGetEmail($rotated), "malformed refresh fails as unavailable ($reason)", RuntimeException::class);
-    check($options[$option] === $original, "preserve original keys and expiry ($reason)");
+    $fixture->keys = [$nextJwk];
     rejects(fn () => $access->verifyAndGetEmail($rotated), "deny unknown key during cooldown ($reason)", RuntimeException::class);
-    check($access->verifyAndGetEmail($token) === $claims['email'] && $downloads === $before + 1, "reuse good key during cooldown ($reason)");
+    $fixture->now += 58;
+    check($access->verifyAndGetEmail($token) === $claims['email'], "reuse good key during cooldown ($reason)");
+    $fixture->now++;
+    rejects(fn () => $access->verifyAndGetEmail($token), "preserve original expiry ($reason)", RuntimeException::class);
+    check($fixture->downloads === 2, "no retry before 60 seconds ($reason)");
+    $fixture->now++;
+    check($access->verifyAndGetEmail($rotated) === $claims['email'] && $fixture->downloads === 3, "retry at 60 seconds ($reason)");
 }
-$now += 61;
-$before = $downloads;
-$response = ['keys' => [$nextJwk, $jwk]];
-check($access->verifyAndGetEmail($rotated) === $claims['email'] && $downloads === $before + 1, 'key rotation after retry interval');
-$options[$option]['fetched'] -= 3601;
-$status = 503;
-$before = $downloads;
-rejects(fn () => $access->verifyAndGetEmail($token), 'expired cache and failed refresh', RuntimeException::class);
-$status = 200;
-$response = ['keys' => [$nextJwk]];
-$now += 59;
-rejects(fn () => $access->verifyAndGetEmail($token), 'expired keys stay unusable during cooldown', RuntimeException::class);
-check($downloads === $before + 1, 'outage suppresses repeated downloads');
-$now += 1;
-rejects(fn () => $access->verifyAndGetEmail($token), 'valid rotation retires the previous key');
-check($access->verifyAndGetEmail($rotated) === $claims['email'] && $downloads === $before + 2, 'recover at one minute and reuse new key');
 
-// A failed first fetch has no existing key cache to carry the retry interval.
-$options = [];
-$status = 503;
-$before = $downloads;
+$fixture = new KeyFixture($team, [$jwk]);
+$access = $fixture->verifier($aud);
+$fixture->status = 503;
 rejects(fn () => $access->verifyAndGetEmail($token), 'first fetch unavailable', RuntimeException::class);
+$fixture->status = 200;
+$fixture->now += 59;
 rejects(fn () => $access->verifyAndGetEmail($token), 'cold cache cooldown', RuntimeException::class);
-check($downloads === $before + 1, 'cold cache retries are throttled');
-$status = 200;
-$response = ['keys' => [$jwk]];
-$now += 60;
-check($access->verifyAndGetEmail($token) === $claims['email'], 'recover from failed first fetch');
+check($fixture->downloads === 1, 'cold cache retries are throttled');
+$fixture->now++;
+check($access->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 2, 'recover from failed first fetch');
+
+$fixture = new KeyFixture($team, [$jwk]);
+$access = $fixture->verifier($aud);
+$fixture->writesToFail = 1;
+check($access->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 1, 'validated download works even if the cache write fails');
+check($fixture->verifier($aud)->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 2, 'retry a missed cache write without a cooldown');
+check($fixture->verifier($aud)->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 2, 'reuse persisted keys in another verifier');
+
+$fixture->now += 60;
+$fixture->keys = [$nextJwk];
+$fixture->writesToFail = 1;
+check($access->verifyAndGetEmail($rotated) === $claims['email'] && $fixture->downloads === 3, 'rotation uses the validated response on an unconfirmed update');
+check($fixture->verifier($aud)->verifyAndGetEmail($rotated) === $claims['email'] && $fixture->downloads === 4, 'next request retries a missed rotation');
+rejects(fn () => $access->verifyAndGetEmail($token), 'persisted rotation retires the previous key');
+
+$fixture = new KeyFixture($team, [$jwk]);
+$access = $fixture->verifier($aud);
+$fixture->writesToFail = 1;
+$fixture->status = 503;
+rejects(fn () => $access->verifyAndGetEmail($token), 'failed retry timestamp write', RuntimeException::class);
+$fixture->status = 200;
+check($access->verifyAndGetEmail($token) === $claims['email'] && $fixture->downloads === 2, 'retry when no failure timestamp could be stored');
 
 // Exercise the actual hook dispatcher if the plugin is installed in YOURLS.
 $core = getenv('YOURLS_ROOT') ?: dirname(__DIR__, 4);
@@ -176,7 +172,11 @@ if (!is_file($core . '/includes/functions-auth.php')) {
     exit;
 }
 require __DIR__ . '/bootstrap.php';
-bootstrapYourls($core, $team, $aud);
+$site = [
+    'core' => $core, 'team' => $team, 'audience' => $aud,
+    'jwk' => $jwk, 'token' => $token, 'rotated' => $rotated,
+];
+bootstrapYourls($site);
 require dirname(__DIR__) . '/plugin.php';
 \yourls_do_action('plugins_loaded');
 $default = \yourls_shunt_default();
@@ -216,6 +216,8 @@ foreach ([
     'refuse activation' => 'refused',
     'missing assertion' => '403',
     'invalid assertion' => '403',
+    'unknown key' => '403',
+    'key outage' => '503',
     'unconfigured' => '503',
     'admin' => $claims['email'],
     'stats' => $claims['email'],
@@ -224,11 +226,10 @@ foreach ([
     'same identity' => 'suppressed',
     'logout' => '/cdn-cgi/access/logout',
 ] as $case => $expected) {
-    $process = proc_open([PHP_BINARY, __DIR__ . '/request.php'], [
+    $process = proc_open([PHP_BINARY, '-d', 'disable_functions=curl_exec', __DIR__ . '/request.php'], [
         ['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w'],
     ], $pipes);
-    $cache = ['issuer' => $claims['iss'], 'fetched' => \time(), 'keys' => [$jwk]];
-    fwrite($pipes[0], json_encode([$core, $case, $token, $cache, $team, $aud], JSON_THROW_ON_ERROR));
+    fwrite($pipes[0], json_encode(['site' => $site, 'case' => $case], JSON_THROW_ON_ERROR));
     fclose($pipes[0]);
     $actual = stream_get_contents($pipes[1]);
     $errors = stream_get_contents($pipes[2]);

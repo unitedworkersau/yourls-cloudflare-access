@@ -2,12 +2,15 @@
 
 declare(strict_types=1);
 
+use UnitedWorkers\YourlsAccess\KeyFixture;
+
 if (PHP_SAPI !== 'cli') {
     exit;
 }
 
-function bootstrapYourls(string $core, string $team, ?string $audience): void
+function bootstrapYourls(array $site, string $case = 'admin'): void
 {
+    ['core' => $core, 'team' => $team, 'audience' => $audience] = $site;
     global $yourls_user_passwords;
     $yourls_user_passwords = [];
     define('YOURLS_ABSPATH', $core);
@@ -16,7 +19,7 @@ function bootstrapYourls(string $core, string $team, ?string $audience): void
     define('YOURLS_SITE', 'https://example.org');
     define('YOURLS_COOKIEKEY', bin2hex(random_bytes(32)));
     define('YOURLS_CF_ACCESS_TEAM_DOMAIN', $team);
-    if ($audience !== null) {
+    if ($case !== 'unconfigured') {
         define('YOURLS_CF_ACCESS_AUD', $audience);
     }
     $_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
@@ -25,4 +28,32 @@ function bootstrapYourls(string $core, string $team, ?string $audience): void
     require YOURLS_INC . '/functions.php';
     require YOURLS_INC . '/functions-links.php';
     require YOURLS_INC . '/functions-auth.php';
+    require YOURLS_INC . '/functions-options.php';
+
+    yourls_add_filter('shunt_option_defer_md5_warning', static fn () => false);
+
+    // Prime options inside each request so a slow test run cannot age the parent's cache.
+    require_once dirname(__DIR__) . '/vendor/autoload.php';
+    require_once __DIR__ . '/KeyFixture.php';
+    $fixture = new KeyFixture($team, [$site['jwk']]);
+    $access = $fixture->verifier($audience);
+    if ($case === 'key outage') {
+        $fixture->now -= 60;
+    }
+    $access->verifyAndGetEmail($site['token']);
+    if ($case === 'key outage') {
+        $fixture->now += 60;
+        $fixture->status = 503;
+        try {
+            $access->verifyAndGetEmail($site['rotated']);
+            throw new LogicException('Expected refresh to fail.');
+        } catch (UnexpectedValueException $error) {
+            throw $error;
+        } catch (RuntimeException) {
+            // The request will encounter the cooldown recorded by this refresh.
+        }
+    }
+    foreach ($fixture->snapshot() as $name => $value) {
+        yourls_add_filter('shunt_option_' . $name, static fn () => $value);
+    }
 }

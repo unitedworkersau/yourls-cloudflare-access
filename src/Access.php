@@ -12,8 +12,11 @@ final class Access
 {
     private readonly string $issuer;
 
-    public function __construct(string $teamDomain, private readonly string $audience)
-    {
+    public function __construct(
+        string $teamDomain,
+        private readonly string $audience,
+        private readonly SigningKeys $signingKeys = new SigningKeys(),
+    ) {
         if (!preg_match('/\A[a-z0-9][a-z0-9-]{0,62}\.cloudflareaccess\.com\z/', $teamDomain)
             || $teamDomain === 'cf-cloudflare-quicktunnels.cloudflareaccess.com'
             || !preg_match('/\A[a-f0-9]{64}\z/', $audience)) {
@@ -35,7 +38,7 @@ final class Access
             throw new UnexpectedValueException('Invalid assertion header.');
         }
 
-        $claims = JWT::decode($token, SigningKeys::resolve($this->issuer, $kid));
+        $claims = JWT::decode($token, $this->signingKeys->resolve($this->issuer, $kid));
         $email = $claims->email ?? null;
         $now = time();
         if (($claims->iss ?? null) !== $this->issuer

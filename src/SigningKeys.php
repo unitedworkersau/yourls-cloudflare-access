@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace UnitedWorkers\YourlsAccess;
 
+use Closure;
 use Firebase\JWT\JWK;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
@@ -11,17 +12,33 @@ use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
 
-final class SigningKeys
+final readonly class SigningKeys
 {
     private const OPTION = 'uwu_cloudflare_access_jwks';
     private const FAILURE_OPTION = 'uwu_cloudflare_access_jwks_failure';
     private const TTL = 3600;
     private const REFRESH_INTERVAL = 60;
 
-    public static function resolve(string $issuer, string $kid): Key
+    private Closure $clock;
+    private Closure $download;
+
+    /**
+     * @param null|Closure(): int $clock
+     * @param null|Closure(string): array{int, string|false} $download
+     */
+    public function __construct(
+        private KeyStore $store = new YourlsKeyStore(),
+        ?Closure $clock = null,
+        ?Closure $download = null,
+    ) {
+        $this->clock = $clock ?? \time(...);
+        $this->download = $download ?? self::httpGet(...);
+    }
+
+    public function resolve(string $issuer, string $kid): Key
     {
-        $cache = yourls_get_option(self::OPTION);
-        $now = time();
+        $cache = $this->store->read(self::OPTION);
+        $now = ($this->clock)();
         if (is_array($cache) && ($cache['issuer'] ?? null) === $issuer
             && is_int($cache['fetched'] ?? null) && is_array($cache['keys'] ?? null)) {
             $age = $now - $cache['fetched'];
@@ -38,22 +55,22 @@ final class SigningKeys
         }
 
         // A failed refresh must never replace the last good set or extend its lifetime.
-        $failure = yourls_get_option(self::FAILURE_OPTION);
+        $failure = $this->store->read(self::FAILURE_OPTION);
         if (($failure['issuer'] ?? null) === $issuer && is_int($failure['at'] ?? null)
             && $failure['at'] <= $now && $now - $failure['at'] < self::REFRESH_INTERVAL) {
             throw new RuntimeException('Signing key refresh temporarily unavailable.');
         }
 
         try {
-            $keys = self::download($issuer);
+            $keys = $this->fetchKeys($issuer);
             $parsed = self::validate($keys);
         } catch (Throwable $error) {
-            yourls_update_option(self::FAILURE_OPTION, ['issuer' => $issuer, 'at' => time()]);
+            $this->store->write(self::FAILURE_OPTION, ['issuer' => $issuer, 'at' => ($this->clock)()]);
             throw new RuntimeException('Unable to refresh signing keys.', 0, $error);
         }
 
-        // A valid set is authoritative even if it has retired the requested key.
-        yourls_update_option(self::OPTION, ['issuer' => $issuer, 'fetched' => $now, 'keys' => $keys]);
+        // The validated set is authoritative for this request even if it isn't cached.
+        $this->store->write(self::OPTION, ['issuer' => $issuer, 'fetched' => $now, 'keys' => $keys]);
         return $parsed[$kid] ?? throw new UnexpectedValueException('Unknown signing key.');
     }
 
@@ -105,9 +122,9 @@ final class SigningKeys
         return $key;
     }
 
-    private static function download(string $issuer): array
+    private static function httpGet(string $url): array
     {
-        $curl = curl_init($issuer . '/cdn-cgi/access/certs');
+        $curl = curl_init($url);
         curl_setopt_array($curl, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => false,
@@ -116,7 +133,13 @@ final class SigningKeys
             CURLOPT_MAXFILESIZE => 131072,
         ]);
         $body = curl_exec($curl);
-        if (!is_string($body) || curl_getinfo($curl, CURLINFO_RESPONSE_CODE) !== 200) {
+        return [curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $body];
+    }
+
+    private function fetchKeys(string $issuer): array
+    {
+        [$status, $body] = ($this->download)($issuer . '/cdn-cgi/access/certs');
+        if (!is_string($body) || $status !== 200) {
             throw new RuntimeException('Unable to fetch signing keys.');
         }
         $keys = json_decode($body, true, 12, JSON_THROW_ON_ERROR)['keys'] ?? null;
