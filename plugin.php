@@ -25,6 +25,8 @@ if (!defined('YOURLS_ABSPATH')) {
 
 const BOOKMARKLET_NONCE = 'cf_access_nonce';
 
+const NO_STORE = 'Cache-Control: no-store, private';
+
 function verifyRequest(): string|SignInDenied|VerificationUnavailable
 {
     static $email;
@@ -119,7 +121,7 @@ function signedIn(): void
     // Core trusts signed-in users to fetch titles from private hosts. Keep the SSRF check on.
     yourls_add_filter('restrict_remote_title_fetch', function_name: 'yourls_return_true', priority: PHP_INT_MAX);
     // Core sends no-cache on admin pages and nothing on statistics. Send no-store as headers go out.
-    header_register_callback(static fn() => header('Cache-Control: no-store, private'));
+    header_register_callback(static fn() => header(NO_STORE));
     // Access replaces the YOURLS login cookie. Expire any cookie left from password sign-in.
     $cookie = yourls_cookie_name();
     if (($_COOKIE[$cookie] ?? null) !== null && !headers_sent()) {
@@ -187,7 +189,7 @@ function unavailable(string $cause): never
 function deny(int $status, string $message): never
 {
     yourls_status_header($status);
-    header('Cache-Control: no-store');
+    header(NO_STORE);
     yourls_content_type_header('text/plain');
     exit($message);
 }
