@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use function UnitedWorkers\YourlsAccess\authenticate;
+use WpOrg\Requests\Response;
 
 // Each case runs in its own process because YOURLS stores the current user
 // in a constant and the authentication handler terminates failed requests.
@@ -41,7 +41,7 @@ if ($case === 'deactivate') {
     exit();
 }
 $yourls_user_passwords = [];
-$fixture = bootstrapYourls($site, $case);
+bootstrapYourls($site, $case);
 $token = $site['token'];
 
 // Tools defines YOURLS_ADMIN itself when rendering the installed page.
@@ -93,24 +93,18 @@ if (yourls_is_API()) {
 
 if ($case === 'failed refresh') {
     $token = $site['rotated'];
-    $fixture->now += 60;
-    $fixture->status = 503;
-
-    // Exercise the same YOURLS handler with the fixture clock, download and storage.
-    yourls_remove_filter(
-        'shunt_is_valid_user',
-        function_to_remove: 'UnitedWorkers\\YourlsAccess\\authenticate',
-        priority: PHP_INT_MAX,
-    );
-    yourls_add_filter(
-        'shunt_is_valid_user',
-        static fn($previous) => authenticate($previous, $fixture->signingKeys()),
-        PHP_INT_MAX,
-        accepted_args: 1,
-    );
-    register_shutdown_function(static function () use ($fixture) {
-        if ($fixture->downloads !== 2) {
-            throw new LogicException('Expected one initial download and one refresh.');
+    $downloads = 0;
+    require_once YOURLS_INC . '/vendor/autoload.php';
+    yourls_remove_filter('shunt_yourls_http_request', function_to_remove: 'refuseNetwork');
+    yourls_add_filter('shunt_yourls_http_request', static function () use (&$downloads) {
+        ++$downloads;
+        $response = new Response();
+        $response->status_code = 503;
+        return $response;
+    });
+    register_shutdown_function(static function () use (&$downloads) {
+        if ($downloads !== 1) {
+            throw new LogicException('Expected one refresh.');
         }
     });
 }

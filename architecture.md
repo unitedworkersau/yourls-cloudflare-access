@@ -118,7 +118,7 @@ YOURLS 1.10.6 has no hook for the API section. [YourlsTools](src/YourlsTools.php
 
 ## Verification
 
-The [test suite](README.md#tests) runs without a live Cloudflare tunnel or a database. Its YOURLS bootstrap refuses network requests through `shunt_yourls_http_request`.
+The [test suite](README.md#tests) runs without a live Cloudflare tunnel or a database. Its YOURLS bootstrap refuses network requests through `shunt_yourls_http_request`; the failed refresh request case replaces that filter with a Cloudflare 503, so the Refresh runs through the production download and storage.
 
 - [KeyFixture](tests/KeyFixture.php) supplies a controlled signing-key clock, simulated downloads and in-memory storage. Token timestamps still use the system clock.
 - [Request tests](tests/request.php) run in separate PHP processes because YOURLS stores the user in a constant and terminates denied requests. The deactivation test runs `uninstall.php` in its own process too, recording the option calls it makes.

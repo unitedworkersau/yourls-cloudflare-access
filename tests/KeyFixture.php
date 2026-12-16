@@ -31,12 +31,7 @@ final class KeyFixture implements KeyStore
 
     public function verifier(string $audience): Access
     {
-        return new Access($this->team, $audience, $this->signingKeys());
-    }
-
-    public function signingKeys(): SigningKeys
-    {
-        return new SigningKeys($this, fn() => $this->now, $this->download(...));
+        return new Access($this->team, $audience, new SigningKeys($this, fn() => $this->now, $this->download(...)));
     }
 
     /** @return array{int, string} */

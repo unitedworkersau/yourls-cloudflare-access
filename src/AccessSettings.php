@@ -8,16 +8,12 @@ use RuntimeException;
 
 final class AccessSettings
 {
-    public static function access(?SigningKeys $keys = null): Access
+    public static function access(): Access
     {
         if (!defined('YOURLS_PRIVATE') || YOURLS_PRIVATE !== true) {
             throw new RuntimeException('YOURLS_PRIVATE must be true.');
         }
-        return new Access(
-            self::setting('YOURLS_CF_ACCESS_TEAM_DOMAIN'),
-            self::setting('YOURLS_CF_ACCESS_AUD'),
-            $keys ?? new SigningKeys(),
-        );
+        return new Access(self::setting('YOURLS_CF_ACCESS_TEAM_DOMAIN'), self::setting('YOURLS_CF_ACCESS_AUD'));
     }
 
     private static function setting(string $name): string

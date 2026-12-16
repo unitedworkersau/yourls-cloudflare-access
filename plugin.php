@@ -25,7 +25,7 @@ if (!defined('YOURLS_ABSPATH')) {
 
 const BOOKMARKLET_NONCE = 'cf_access_nonce';
 
-function verifyRequest(?SigningKeys $keys = null): string|SignInDenied|VerificationUnavailable
+function verifyRequest(): string|SignInDenied|VerificationUnavailable
 {
     static $email;
     if ($email !== null) {
@@ -36,7 +36,7 @@ function verifyRequest(?SigningKeys $keys = null): string|SignInDenied|Verificat
         throw new RuntimeException('Cloudflare Access needs PHP 8.3 or later and its Composer dependencies.');
     }
     require_once __DIR__ . '/vendor/autoload.php';
-    $result = AccessSettings::access($keys)->verify($_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] ?? '');
+    $result = AccessSettings::access()->verify($_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] ?? '');
     if (is_string($result)) {
         $email = $result;
     }
@@ -61,14 +61,14 @@ if (yourls_did_action('plugins_loaded')) {
     }
 }
 
-function authenticate(mixed $previous, ?SigningKeys $keys = null): mixed
+function authenticate(mixed $previous): mixed
 {
     if (yourls_is_API() || !yourls_is_admin() && !yourls_is_infos()) {
         return $previous;
     }
 
     try {
-        $email = verifyRequest($keys);
+        $email = verifyRequest();
     } catch (Throwable $throwable) {
         unavailable(failureCause($throwable));
     }

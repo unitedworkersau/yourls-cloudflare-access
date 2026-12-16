@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use UnitedWorkers\YourlsAccess\KeyFixture;
+use UnitedWorkers\YourlsAccess\SigningKeyCache;
 
 if (PHP_SAPI !== 'cli') {
     exit();
@@ -14,7 +15,7 @@ function refuseNetwork(): never
 }
 
 /** @param array{core: string, team: string, audience: string, jwk: array<string, string>, token: string, rotated: string} $site */
-function bootstrapYourls(array $site, string $case = 'admin'): KeyFixture
+function bootstrapYourls(array $site, string $case = 'admin'): void
 {
     ['core' => $core, 'team' => $team, 'audience' => $audience] = $site;
     define('YOURLS_ABSPATH', $core);
@@ -44,10 +45,14 @@ function bootstrapYourls(array $site, string $case = 'admin'): KeyFixture
     require_once __DIR__ . '/../vendor/autoload.php';
     require_once __DIR__ . '/KeyFixture.php';
     $fixture = new KeyFixture($team, [$site['jwk']]);
+    if ($case === 'failed refresh') {
+        // Old enough that an unknown Key ID triggers a Refresh.
+        $fixture->now -= 60;
+    }
     if (!is_string($fixture->verifier($audience)->verify($site['token']))) {
         throw new LogicException('Cannot prime signing keys.');
     }
-    foreach ($fixture->snapshot() as $name => $value) {
+    foreach ($fixture->snapshot() + [SigningKeyCache::FAILURE_OPTION => []] as $name => $value) {
         yourls_add_filter('shunt_option_' . $name, static function () use ($case, $value) {
             if ($case === 'storage failure') {
                 throw new UnexpectedValueException('Unreadable option.');
@@ -55,5 +60,4 @@ function bootstrapYourls(array $site, string $case = 'admin'): KeyFixture
             return $value;
         });
     }
-    return $fixture;
 }
