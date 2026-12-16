@@ -203,9 +203,9 @@ function unavailable(string $cause): never
 
 function deny(int $status, string $message): never
 {
-    http_response_code($status);
+    yourls_status_header($status);
     header('Cache-Control: no-store');
-    header('Content-Type: text/plain; charset=utf-8');
+    yourls_content_type_header('text/plain');
     exit($message);
 }
 
