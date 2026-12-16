@@ -15,16 +15,13 @@ final readonly class VerificationUnavailable
         $this->cause = self::describe($cause);
     }
 
-    // List the exception chain without a token or stack trace. Library and storage
-    // messages may contain request data, so only this plugin's own messages are kept.
+    // For the server log only, never the browser. Stack traces are left out, and no message
+    // in the chain quotes the token: php-jwt never puts it in an exception message.
     public static function describe(Throwable $throwable): string
     {
-        $root = dirname(__DIR__) . DIRECTORY_SEPARATOR;
         $parts = [];
         for ($current = $throwable; $current instanceof Throwable; $current = $current->getPrevious()) {
-            $file = $current->getFile();
-            $own = $file === $root . 'plugin.php' || str_starts_with($file, $root . 'src' . DIRECTORY_SEPARATOR);
-            $parts[] = $own ? $current::class . ' (' . $current->getMessage() . ')' : $current::class;
+            $parts[] = $current::class . ' (' . $current->getMessage() . ')';
         }
         return implode(' <- ', $parts);
     }

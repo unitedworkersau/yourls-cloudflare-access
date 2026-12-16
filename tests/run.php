@@ -400,9 +400,8 @@ foreach ([
     }
     if ($case === 'storage failure') {
         check(
-            str_contains($errors, 'verification unavailable: UnexpectedValueException')
-            && !str_contains($errors, 'Unreadable option.'),
-            name: 'log the outage class without the exception message',
+            str_contains($errors, 'verification unavailable: UnexpectedValueException (Unreadable option.)'),
+            name: 'log the class and message of a library or storage exception',
         );
     }
     check(true, "YOURLS request: {$case}");
