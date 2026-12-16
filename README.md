@@ -11,59 +11,42 @@ Manage staff accounts in Cloudflare Access. Staff sign in once. YOURLS uses the 
 
 ## Set up Cloudflare first
 
-1. Protect `/admin/` and all subpaths, including AJAX. Protect the entire staging hostname. On public shorteners, leave ordinary short links public. Leave `/yourls-api.php` outside Access so API clients keep using YOURLS service accounts.
-2. Optionally, add a WAF custom rule that blocks bookmarklet requests at Cloudflare. The plugin already refuses them (YOURLS creates a link from a plain GET to the admin with `?u=` or `?up=` and no nonce, and has no setting to disable bookmarklets). The rule stops the plain form before it reaches the origin, but an encoded parameter name such as `%75` gets past it, so it is an extra layer, not a replacement. Open the domain, then **Security → Security rules → Create rule → Custom rules**. Name the rule `Block YOURLS bookmarklets`, select **Edit expression**, enter the expression below and choose the action **Block**. If YOURLS is installed in a subdirectory, add it to both paths.
+1. **Application:** protect `/admin/` with all subpaths, and `/keyword+`, `/keyword+all` and direct statistics URLs, with one application. On staging, protect the whole hostname. Leave short links and `/yourls-api.php` public.
+2. **Policy:** use [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/) and an Allow policy that lists approved emails. Add [independent MFA](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/independent-mfa/) if required. Set the cookie's SameSite to Lax or Strict and keep sessions short: the plugin cannot revoke a token before it expires.
+3. **Origin:** admit only Cloudflare (Tunnel, Authenticated Origin Pulls or a firewall), including `install.php` and `upgrade.php`, which skip plugins. Forward `Cf-Access-Jwt-Assertion` unchanged and never cache admin or statistics pages.
+4. **Clock:** sync the origin with NTP. `iat` and `nbf` tolerate 60 seconds of skew; expiry is exact.
+5. **Optional WAF rule:** the plugin already refuses bookmarklet requests. A rule stops the plain form at Cloudflare, but encoded names such as `%75` get past it. Under **Security → Security rules → Create rule → Custom rules**, use action **Block** with:
 
    ```
    (http.request.uri.path in {"/admin/" "/admin/index.php"} and any(http.request.uri.args.names[*] in {"u" "up"}))
    ```
 
-3. For private statistics, cover `/keyword+`, `/keyword+all` and direct statistics URLs with the same application. Missing assertions return HTTP 403. A separate application has a different application audience tag, so the plugin rejects its tokens.
-4. Select [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/). In an Allow policy, list approved addresses under **Include → Emails**. Review all Allow policies. If required, [enable independent MFA](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/independent-mfa/) and enforce it for this application. Set the application cookie's SameSite attribute to Lax or Strict. Keep the session duration short: the plugin cannot revoke a token before it expires.
-5. Block direct origin access with Cloudflare Tunnel, Authenticated Origin Pulls or a firewall that admits only Cloudflare. This includes `install.php` and `upgrade.php`, which skip plugins. Forward `Cf-Access-Jwt-Assertion` unchanged. Never cache admin or statistics responses; every response the plugin sends, signed in, denied (403) or unavailable (503), carries `Cache-Control: no-store, private`.
-6. Synchronise the origin clock with NTP. The plugin tolerates 60 seconds of skew in `iat` and `nbf`. Expiry is exact.
-
 ## Install and activate
 
-1. Place the plugin in `user/plugins/yourls-cloudflare-access` and install its dependencies there:
-
-   ```sh
-   composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader
-   ```
-
-2. In `user/config.php`, keep `YOURLS_PRIVATE` set to `true` and add the Access settings. No Cloudflare API token is needed.
+1. In `user/plugins/yourls-cloudflare-access`, run `composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader`.
+2. In `user/config.php`, keep `YOURLS_PRIVATE` set to `true` and add:
 
    ```php
    define('YOURLS_CF_ACCESS_TEAM_DOMAIN', 'your-team.cloudflareaccess.com'); // lowercase, no scheme
    define('YOURLS_CF_ACCESS_AUD', 'REPLACE_WITH_THE_APPLICATION_AUD_TAG');    // 64 hex characters
    ```
 
-3. Keep server access, back up the login settings in `user/config.php` and deactivate other login plugins.
-4. Open the **protected admin URL**, sign in through Cloudflare, then as an existing YOURLS administrator. Activate **Cloudflare Access** under **Plugins**. Activation needs a valid Cloudflare sign-in on that request; a refused activation names the setting to fix.
-5. In a fresh browser session, check the dashboard, the displayed email, logout, that an unapproved email is refused, private statistics, public redirects and existing API clients.
+3. Back up the login settings and deactivate other login plugins.
+4. Open `/admin/` through Cloudflare, log in as a YOURLS administrator and activate **Cloudflare Access** under **Plugins**. A refused activation names the setting to fix.
+5. In a fresh session, test the dashboard, logout, an unapproved email, statistics, redirects and API clients.
 
-### After testing
+## After activation
 
-- Remove local staff accounts. Keep service accounts for the API, with long random passwords. If none remain, define `$yourls_user_passwords = [];`. Plan a local maintenance account for core upgrades.
-- API clients sign requests with a service account's signature token. Print it from the YOURLS root:
+- **Accounts:** remove local staff accounts. Keep service accounts with long random passwords for the API, or set `$yourls_user_passwords = [];`.
+- **API signature:** print a service account's token from the YOURLS root:
 
   ```sh
   php -r "require 'includes/load-yourls.php'; echo yourls_auth_signature('api-user'), PHP_EOL;"
   ```
 
-- Rotate `YOURLS_COOKIEKEY` only if a kept account signed in through a browser. Rotation also changes every API signature token.
-
-### Keep it active
-
-YOURLS silently deactivates a plugin whose `plugin.php` fails to load, for example mid-deploy, and admin falls back to YOURLS passwords. After each deploy, confirm that `active_plugins` lists `yourls-cloudflare-access/plugin.php`, or automate the check:
-
-- Validate the settings with `AccessSettings::access()`, as the plugin does on each request.
-- Deactivating under **Plugins** deletes the stored signing keys and stores `uwu_cloudflare_access_deactivated`, so a check can tell a deliberate deactivation apart. Activating again clears it.
-- The plugin reads no setting for this. The United Workers deployment adds `define('YOURLS_CF_ACCESS_ENFORCE', true);` so its own deploy check re-enables the plugin.
-
-### Roll back
-
-Restore a local administrator, then deactivate the plugin under **Plugins**. If locked out, move the plugin folder out of `user/plugins/` for a while. Keep origin protection on, and clear old login cookies when switching login methods.
+- **Cookie key:** rotating `YOURLS_COOKIEKEY` changes every API signature.
+- **Stay active:** YOURLS silently deactivates a plugin that fails to load, and admin falls back to passwords. Check `active_plugins` after each deploy, and validate settings with `AccessSettings::access()`. Deactivating under **Plugins** stores `uwu_cloudflare_access_deactivated` so a check can respect it. The United Workers deploy check also reads `YOURLS_CF_ACCESS_ENFORCE`.
+- **Roll back:** restore a local administrator and deactivate the plugin. If locked out, move its folder out of `user/plugins/`.
 
 ## Request handling
 
