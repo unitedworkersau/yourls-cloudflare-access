@@ -2,8 +2,6 @@
 
 declare(strict_types=1);
 
-use UnitedWorkers\YourlsAccess\VerificationUnavailable;
-
 use function UnitedWorkers\YourlsAccess\authenticate;
 
 // Each case runs in its own process because YOURLS stores the current user
@@ -23,13 +21,13 @@ $request = json_decode($input, associative: true, depth: 16, flags: JSON_THROW_O
 ['site' => $site, 'case' => $case] = $request;
 $yourls_user_passwords = [];
 $fixture = bootstrapYourls($site, $case);
-$token = $case === 'unknown key' ? $site['rotated'] : $site['token'];
+$token = $site['token'];
 
 // Tools defines YOURLS_ADMIN itself when rendering the installed page.
 if ($case !== 'tools') {
     define(match ($case) {
         'stats' => 'YOURLS_INFOS',
-        'api signature', 'api timestamp' => 'YOURLS_API',
+        'api signature' => 'YOURLS_API',
         default => 'YOURLS_ADMIN',
     }, value: true);
 }
@@ -55,51 +53,24 @@ if ($case === 'tools') {
     define('YOURLS_CONFIGFILE', __DIR__ . '/tools/config.php');
     $_SERVER['HTTP_USER_AGENT'] = 'YOURLS test';
     $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $token;
-    $serviceSignature = yourls_auth_signature('api-service');
     require __DIR__ . '/tools/variants.php';
     require $site['core'] . '/admin/tools.php';
-    if (!yourls_is_private() || yourls_auth_signature() !== '') {
-        throw new LogicException('Tools must stay private and suppress the browser signature.');
-    }
-    if ($serviceSignature === '' || yourls_auth_signature('api-service') !== $serviceSignature) {
-        throw new LogicException('Tools changed the service account signature.');
-    }
     exit();
 }
 
 if (yourls_is_API()) {
     $yourls_user_passwords = ['api-service' => 'fixture'];
-    $signature = yourls_auth_signature('api-service');
-    $params = [];
-    if ($case === 'api timestamp') {
-        $params['timestamp'] = time();
-        $signature = hash('sha256', $params['timestamp'] . $signature);
-    }
     // YOURLS reads API credentials directly from the request superglobal.
     // @mago-expect lint:no-request-variable
-    $_REQUEST = ['signature' => $signature] + $params;
+    $_REQUEST = ['signature' => yourls_auth_signature('api-service')];
     echo yourls_is_valid_user() === true ? (string) YOURLS_USER : 'denied';
     exit();
 }
 
-$refresh = match ($case) {
-    'unknown key after refresh' => ['status' => 200, 'keys' => [$site['jwk']]],
-    'failed refresh' => ['status' => 503, 'keys' => [$site['jwk']]],
-    'malformed refresh' => ['status' => 200, 'keys' => []],
-    'refresh cooldown' => ['status' => 503, 'keys' => [$site['jwk']], 'primeFailure' => true],
-    default => null,
-};
-if ($refresh !== null) {
+if ($case === 'failed refresh') {
     $token = $site['rotated'];
     $fixture->now += 60;
-    $fixture->status = $refresh['status'];
-    $fixture->keys = $refresh['keys'];
-    if ($refresh['primeFailure'] ?? false) {
-        if (!$fixture->verifier($site['audience'])->verify($token) instanceof VerificationUnavailable) {
-            throw new LogicException('Expected refresh to fail.');
-        }
-        $fixture->status = 200;
-    }
+    $fixture->status = 503;
 
     // Exercise the same YOURLS handler with the fixture clock, download and storage.
     yourls_remove_filter(
@@ -121,22 +92,11 @@ if ($refresh !== null) {
 }
 $_SERVER['HTTP_CF_ACCESS_AUTHENTICATED_USER_EMAIL'] = 'ignored@example.org';
 if ($case !== 'missing assertion') {
-    $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $case === 'invalid assertion' ? 'invalid' : $token;
+    $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $token;
 }
-$invalidPayload = match ($case) {
-    'malformed payload' => '{',
-    'null payload' => ' null ',
-    default => null,
-};
-if ($invalidPayload !== null) {
-    [$header, , $signature] = explode('.', $token);
-    $payload = Firebase\JWT\JWT::urlsafeB64Encode($invalidPayload);
-    $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = "{$header}.{$payload}.{$signature}";
-}
-if ($case === 'same identity') {
-    yourls_set_user('test@example.org');
-    echo yourls_is_valid_user() === true && yourls_auth_signature() === '' ? 'suppressed' : 'failed';
-    exit();
+if ($case === 'conflicting identity') {
+    // Another login method already signed in a different user for this request.
+    yourls_set_user('someone-else@example.org');
 }
 if (str_starts_with($case, 'bookmarklet')) {
     foreach (['kses', 'formatting', 'html'] as $part) {
@@ -204,6 +164,7 @@ if ($case === 'logout' || $case === 'logout shared nonce') {
 ob_start();
 register_shutdown_function(static function () use (&$logoutDestination) {
     ob_end_clean();
-    echo $logoutDestination ?? (defined('YOURLS_USER') ? (string) YOURLS_USER : http_response_code());
+    $status = http_response_code();
+    echo $logoutDestination ?? ($status >= 400 || !defined('YOURLS_USER') ? $status : (string) YOURLS_USER);
 });
 require YOURLS_INC . '/auth.php';

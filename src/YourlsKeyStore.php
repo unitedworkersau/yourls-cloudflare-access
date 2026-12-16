@@ -11,15 +11,14 @@ final class YourlsKeyStore implements KeyStore
 {
     private const int LOCK_TIMEOUT = 5;
 
+    private bool $exclusive = false;
+
     public function read(string $name): mixed
     {
-        return yourls_get_option($name);
-    }
-
-    public function readFresh(string $name): mixed
-    {
-        // Drop the per-request copy: another request may have refreshed the keys.
-        yourls_get_db('read-cf_access_keys')->delete_option($name);
+        if ($this->exclusive) {
+            // YOURLS keeps a per-request copy of each option. Another request may have changed it.
+            yourls_get_db('read-cf_access_keys')->delete_option($name);
+        }
         return yourls_get_option($name);
     }
 
@@ -46,9 +45,11 @@ final class YourlsKeyStore implements KeyStore
             // Without a lock, concurrent requests may each download the keys. Verification is unaffected.
             $locked = false;
         }
+        $this->exclusive = true;
         try {
             return $work();
         } finally {
+            $this->exclusive = false;
             if ($locked) {
                 try {
                     $db->fetchValue('SELECT RELEASE_LOCK(:name)', ['name' => $name]);

@@ -10,13 +10,13 @@ interface KeyStore
 {
     public function read(string $name): mixed;
 
-    /** Read the stored value, bypassing any per-request cache. */
-    public function readFresh(string $name): mixed;
-
     public function write(string $name, array $value): void;
 
     /**
-     * Run a key refresh while holding a lock shared by concurrent requests.
+     * Run a refresh so concurrent requests download the signing-key set once.
+     *
+     * Reads inside $work always see what other requests have stored. If the lock is
+     * unavailable, $work still runs without it: only the single download is relaxed.
      *
      * @template T
      * @param Closure(): T $work

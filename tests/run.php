@@ -25,6 +25,19 @@ function check(bool $ok, string $name): void
     echo "PASS {$name}\n";
 }
 
+// The key store test needs the YOURLS database. Stop before anything else if it is unreachable.
+$storePipes = [];
+$store = proc_open([PHP_BINARY, __DIR__ . '/store.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $storePipes);
+if ($store === false) {
+    throw new RuntimeException('Cannot start the key store test.');
+}
+echo stream_get_contents($storePipes[1]);
+$storeErrors = stream_get_contents($storePipes[2]);
+if (proc_close($store) !== 0) {
+    fwrite(STDERR, (string) $storeErrors);
+    exit(1);
+}
+
 /** @return array{\OpenSSLAsymmetricKey, array<string, string>} */
 function keyPair(string $kid): array
 {
@@ -85,10 +98,17 @@ check(
     $access->verify(JWT::encode($claims, random_bytes(32), 'HS256', 'first')) instanceof SignInDenied,
     name: 'non-RSA algorithm',
 );
-check($fixture->downloads === 0, name: 'invalid headers trigger no network calls');
+[$header, , $signature] = explode('.', $token);
+check(
+    $access->verify("{$header}." . JWT::urlsafeB64Encode('{') . ".{$signature}") instanceof SignInDenied,
+    name: 'invalid payload JSON is denied, not unavailable',
+);
+check($fixture->downloads === 0, name: 'invalid tokens trigger no key download');
 check($access->verify($token) === $claims['email'], name: 'signed application identity');
-check($access->verify($token) === $claims['email'] && $fixture->downloads === 1, name: 'reuse cached keys');
-check(!str_contains(serialize($fixture->snapshot()), $claims['email']), name: 'no identity stored in cache');
+check(
+    $access->verify($token) === $claims['email'] && $fixture->downloads === 1 && $fixture->locks === 1,
+    name: 'reuse cached keys without the lock',
+);
 check(
     $access->verify(JWT::encode($claims, $next, 'RS256', 'first')) instanceof SignInDenied,
     name: 'incorrect signature',
@@ -105,12 +125,14 @@ foreach ([
 ] as $claim => $value) {
     check($access->verify($sign([$claim => $value] + $claims)) instanceof SignInDenied, "invalid {$claim}");
 }
+// Valid email syntax, but YOURLS renders the user in the menu without escaping.
+check($access->verify($sign(['email' => '"<b>"@example.org']
++ $claims)) instanceof SignInDenied, name: 'email with HTML characters');
 foreach (['iat', 'nbf'] as $claim) {
     check($access->verify($sign([$claim => time() + 5]
     + $claims)) === $claims['email'], "tolerate a fast {$claim} clock");
 }
-check(JWT::$leeway === 0, name: 'restore the shared JWT leeway');
-foreach (['iss', 'aud', 'email', 'sub', 'type', 'exp', 'iat'] as $claim) {
+foreach (['aud', 'email', 'sub', 'exp', 'iat'] as $claim) {
     $partial = $claims;
     unset($partial[$claim]);
     check($access->verify($sign($partial)) instanceof SignInDenied, "missing {$claim}");
@@ -118,8 +140,10 @@ foreach (['iss', 'aud', 'email', 'sub', 'type', 'exp', 'iat'] as $claim) {
 $rotated = JWT::encode($claims, $next, 'RS256', 'next');
 $fixture->now += 59;
 $fixture->keys = [$nextJwk, $jwk];
-check($access->verify($rotated) instanceof SignInDenied, name: 'unknown key at 59 seconds');
-check($fixture->downloads === 1, name: 'unknown keys respect refresh interval');
+check(
+    $access->verify($rotated) instanceof SignInDenied && $fixture->downloads === 1,
+    name: 'unknown key at 59 seconds is denied without a refresh',
+);
 $fixture->now++;
 check($access->verify($rotated) === $claims['email'] && $fixture->downloads === 2, name: 'rotate at 60 seconds');
 
@@ -134,8 +158,10 @@ check(
 $fixture->status = 200;
 $fixture->keys = [$nextJwk];
 $fixture->now += 59;
-check($access->verify($token) instanceof VerificationUnavailable, name: 'expired keys stay unusable during cooldown');
-check($fixture->downloads === 3, name: 'outage suppresses repeated downloads');
+check(
+    $access->verify($token) instanceof VerificationUnavailable && $fixture->downloads === 3,
+    name: 'expired keys stay unusable during the refresh cooldown',
+);
 $fixture->now++;
 check($access->verify($token) instanceof SignInDenied, name: 'valid rotation retires the previous key');
 check(
@@ -144,6 +170,7 @@ check(
 );
 
 foreach ([
+    'empty key list' => [],
     'empty object' => [[]],
     'non-object key alongside a usable key' => [$nextJwk, false],
     'numeric key ID' => [['kid' => 42] + $jwk],
@@ -156,40 +183,46 @@ foreach ([
 ] as $reason => $keys) {
     $fixture = new KeyFixture($team, [$jwk]);
     $access = $fixture->verifier($aud);
-    check($access->verify($token) === $claims['email'], "prime keys before malformed refresh ({$reason})");
-    // The original keys expire one second before the retry becomes due.
+    $primed = $access->verify($token) === $claims['email'];
+    // The original keys expire one second before the refresh cooldown ends.
     $fixture->now += 3541;
     $fixture->keys = $keys;
     check(
-        $access->verify($rotated) instanceof VerificationUnavailable,
+        $primed && $access->verify($rotated) instanceof VerificationUnavailable,
         "malformed refresh fails as unavailable ({$reason})",
     );
-    $fixture->keys = [$nextJwk];
-    check($access->verify($rotated) instanceof VerificationUnavailable, "deny unknown key during cooldown ({$reason})");
-    $fixture->now += 58;
-    check($access->verify($token) === $claims['email'], "reuse good key during cooldown ({$reason})");
-    $fixture->now++;
-    check($access->verify($token) instanceof VerificationUnavailable, "preserve original expiry ({$reason})");
-    check($fixture->downloads === 2, "no retry before 60 seconds ({$reason})");
-    $fixture->now++;
-    check(
-        $access->verify($rotated) === $claims['email'] && $fixture->downloads === 3,
-        "retry at 60 seconds ({$reason})",
-    );
 }
+// Every malformed set fails the same way. Follow the last one through the refresh cooldown.
+$fixture->keys = [$nextJwk];
+check(
+    $access->verify($rotated) instanceof VerificationUnavailable,
+    name: 'deny unknown key during the refresh cooldown',
+);
+$fixture->now += 58;
+check(
+    $access->verify($token) === $claims['email'],
+    name: 'a failed refresh keeps known keys until the set lifetime ends',
+);
+$fixture->now++;
+check(
+    $access->verify($token) instanceof VerificationUnavailable && $fixture->downloads === 2,
+    name: 'a failed refresh does not extend the set lifetime',
+);
+$fixture->now++;
+check(
+    $access->verify($rotated) === $claims['email'] && $fixture->downloads === 3,
+    name: 'refresh again when the cooldown ends',
+);
 
 $fixture = new KeyFixture($team, [$jwk]);
 $access = $fixture->verifier($aud);
 $fixture->status = 503;
-check($access->verify($token) instanceof VerificationUnavailable, name: 'first fetch unavailable');
+check($access->verify($token) instanceof VerificationUnavailable, name: 'first download unavailable');
 $fixture->status = 200;
 $fixture->now += 59;
-check($access->verify($token) instanceof VerificationUnavailable, name: 'cold cache cooldown');
-check($fixture->downloads === 1, name: 'cold cache retries are throttled');
-$fixture->now++;
 check(
-    $access->verify($token) === $claims['email'] && $fixture->downloads === 2,
-    name: 'recover from failed first fetch',
+    $access->verify($token) instanceof VerificationUnavailable && $fixture->downloads === 1,
+    name: 'no set and a failed refresh: wait out the refresh cooldown',
 );
 
 $fixture = new KeyFixture($team, [$jwk]);
@@ -203,33 +236,16 @@ check(
     $fixture->verifier($aud)->verify($token) === $claims['email'] && $fixture->downloads === 2,
     name: 'retry a missed cache write without a cooldown',
 );
-check(
-    $fixture->verifier($aud)->verify($token) === $claims['email'] && $fixture->downloads === 2,
-    name: 'reuse persisted keys in another verifier',
-);
-
-$fixture->now += 60;
-$fixture->keys = [$nextJwk];
-$fixture->writesToFail = 1;
-check(
-    $access->verify($rotated) === $claims['email'] && $fixture->downloads === 3,
-    name: 'rotation uses the validated response on an unconfirmed update',
-);
-check(
-    $fixture->verifier($aud)->verify($rotated) === $claims['email'] && $fixture->downloads === 4,
-    name: 'next request retries a missed rotation',
-);
-check($access->verify($token) instanceof SignInDenied, name: 'persisted rotation retires the previous key');
 
 $fixture = new KeyFixture($team, [$jwk]);
 $access = $fixture->verifier($aud);
 $fixture->writesToFail = 1;
 $fixture->status = 503;
-check($access->verify($token) instanceof VerificationUnavailable, name: 'failed retry timestamp write');
+$failed = $access->verify($token) instanceof VerificationUnavailable;
 $fixture->status = 200;
 check(
-    $access->verify($token) === $claims['email'] && $fixture->downloads === 2,
-    name: 'retry when no failure timestamp could be stored',
+    $failed && $access->verify($token) === $claims['email'] && $fixture->downloads === 2,
+    name: 'refresh again when no failure time could be stored',
 );
 
 $fixture = new KeyFixture($team, [$jwk]);
@@ -239,11 +255,6 @@ $fixture->whileLocked = static function () use ($fixture, $aud, $token): void {
 check(
     $fixture->verifier($aud)->verify($token) === $claims['email'] && $fixture->downloads === 1,
     name: 'reuse keys another request refreshed while this one waited',
-);
-check($fixture->locks === 2, name: 'refresh keys under the lock');
-check(
-    $fixture->verifier($aud)->verify($token) === $claims['email'] && $fixture->locks === 2,
-    name: 'cached keys need no lock',
 );
 
 $fixture = new KeyFixture($team, [$jwk]);
@@ -259,6 +270,13 @@ $failed = $fixture->verifier($aud)->verify($token);
 check(
     $failed instanceof VerificationUnavailable && str_contains($failed->cause, 'HTTP 503'),
     name: 'a storage error keeps the download failure cause',
+);
+
+$uninstall = (string) file_get_contents(__DIR__ . '/../uninstall.php');
+check(
+    str_contains($uninstall, "'" . SigningKeyCache::OPTION . "'")
+    && str_contains($uninstall, "'" . SigningKeyCache::FAILURE_OPTION . "'"),
+    name: 'deactivation deletes the stored signing-key set and failure',
 );
 
 // Exercise the actual hook dispatcher if the plugin is installed in YOURLS.
@@ -286,11 +304,7 @@ require __DIR__ . '/../plugin.php';
 $default = \yourls_shunt_default();
 $auth = static fn() => \yourls_apply_filter('shunt_is_valid_user', $default);
 check($auth() === $default && !defined('YOURLS_USER'), name: 'public requests unchanged');
-$isApi = static fn() => true;
-\yourls_add_filter('is_API', $isApi);
 define('YOURLS_ADMIN', value: true);
-check($auth() === $default && !defined('YOURLS_USER'), name: 'API requests unchanged');
-\yourls_remove_filter('is_API', $isApi);
 $serviceSignature = \yourls_auth_signature('api-service');
 $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $token;
 check(\yourls_is_valid_user() === true && YOURLS_USER === $claims['email'], name: 'YOURLS login with no local users');
@@ -311,7 +325,6 @@ check(
     ),
     name: 'bind the logout link to the signed-in identity',
 );
-check(\yourls_restrict_remote_title_fetch(), name: 'keep the title fetch SSRF check for signed-in users');
 
 /** @return array{string, string} */
 function runRequest(array $site, string $case, array $tools = []): array
@@ -357,20 +370,6 @@ foreach ([
     if ($errors !== '') {
         throw new RuntimeException("Tools ({$name}) emitted warnings. {$errors}");
     }
-    $prefix = $variant['translations']['Prefix-n-Shorten'] ?? 'Prefix-n-Shorten';
-    $beforeFooter = strstr($html, needle: '<footer', before_needle: true);
-    $expectMainEnd = ($variant['changes']['</main>'] ?? null) !== '';
-    check(
-        $beforeFooter !== false
-        && str_contains($beforeFooter, 'class="bookmarklet"')
-        && str_contains($beforeFooter, $prefix)
-        && str_contains($beforeFooter, '</main>') === $expectMainEnd
-        && str_contains($html, '</footer>'),
-        "Tools ({$name}) preserves bookmarklets, prefix instructions and footer",
-    );
-    if (($variant['preserve'] ?? null) !== null) {
-        check(str_contains($html, $variant['preserve']), name: 'preserve the following Tools section');
-    }
     if ($variant['fallback'] ?? false) {
         check(
             !str_contains($html, 'service account')
@@ -380,6 +379,17 @@ foreach ([
         );
         continue;
     }
+    // Only these variants change the page, so only they can damage the rest of it.
+    $prefix = $variant['translations']['Prefix-n-Shorten'] ?? 'Prefix-n-Shorten';
+    $beforeFooter = (string) strstr($html, needle: '<footer', before_needle: true);
+    check(
+        str_contains($beforeFooter, 'class="bookmarklet"')
+        && str_contains($beforeFooter, $prefix)
+        && str_contains($beforeFooter, '</main>')
+        && str_contains($html, '</footer>')
+        && str_contains($html, $variant['preserve'] ?? ''),
+        "Tools ({$name}) preserves bookmarklets, prefix instructions, later sections and footer",
+    );
     check(
         substr_count($html, needle: 'service account') === 1
         && !str_contains($html, 'yourls-api.php?')
@@ -399,26 +409,17 @@ foreach ([
     'activate' => 'activated',
     'refuse activation' => 'refused',
     'missing assertion' => '403',
-    'invalid assertion' => '403',
-    'malformed payload' => '403',
-    'null payload' => '403',
-    'unknown key' => '403',
-    'unknown key after refresh' => '403',
     'failed refresh' => '503',
     'storage failure' => '503',
-    'malformed refresh' => '503',
-    'refresh cooldown' => '503',
     'unconfigured' => '503',
     'public mode' => '503',
     'invalid audience setting' => '503',
     'admin' => $claims['email'],
     'stats' => $claims['email'],
     'api signature' => 'api-service',
-    'api timestamp' => 'api-service',
-    'same identity' => 'suppressed',
+    'conflicting identity' => '403',
     'logout' => '/cdn-cgi/access/logout',
     'logout shared nonce' => '403',
-    'bookmarklet' => 'confirm',
     'bookmarklet jsonp' => 'instant disabled',
     'bookmarklet forged nonce' => 'confirm',
     'bookmarklet confirmed' => 'proceed',

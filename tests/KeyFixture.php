@@ -58,11 +58,6 @@ final class KeyFixture implements KeyStore
         return $this->options[$name] ?? false;
     }
 
-    public function readFresh(string $name): mixed
-    {
-        return $this->read($name);
-    }
-
     public function exclusive(Closure $work): mixed
     {
         ++$this->locks;
