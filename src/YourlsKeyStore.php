@@ -18,22 +18,9 @@ final class YourlsKeyStore implements KeyStore
 
     public function readFresh(string $name): mixed
     {
-        // yourls_get_option() keeps a per-request copy. Another request may have refreshed the keys.
-        return self::optionValue(yourls_get_db('read-cf_access_keys')->fetchValue('SELECT option_value FROM `'
-        . self::optionsTable()
-        . '` WHERE option_name = :name LIMIT 1', ['name' => $name]));
-    }
-
-    private static function optionValue(mixed $value): mixed
-    {
-        return is_string($value) ? yourls_maybe_unserialize($value) : false;
-    }
-
-    // YOURLS defines the table name at runtime.
-    private static function optionsTable(): string
-    {
-        $table = constant('YOURLS_DB_TABLE_OPTIONS');
-        return is_string($table) ? $table : 'yourls_options';
+        // Drop the per-request copy: another request may have refreshed the keys.
+        yourls_get_db('read-cf_access_keys')->delete_option($name);
+        return yourls_get_option($name);
     }
 
     public function write(string $name, array $value): void
@@ -47,9 +34,8 @@ final class YourlsKeyStore implements KeyStore
     public function exclusive(Closure $work): mixed
     {
         $db = yourls_get_db('write-cf_access_lock');
-        // MySQL lock names are server-wide. Keep them unique per YOURLS database.
-        $name =
-            'yourls_cf_access_' . substr(hash('sha256', YOURLS_DB_NAME . self::optionsTable()), offset: 0, length: 24);
+        // MySQL lock names are server-wide. Keep them unique per YOURLS site.
+        $name = 'yourls_cf_access_' . substr(hash('sha256', yourls_get_yourls_site()), offset: 0, length: 24);
         try {
             $locked =
                 (int) $db->fetchValue('SELECT GET_LOCK(:name, :timeout)', [

@@ -16,12 +16,12 @@ final readonly class SigningKeys
 
     /** @var Closure(): int */
     private Closure $clock;
-    /** @var Closure(string): array{0: int, 1: string|false, 2?: int} */
+    /** @var Closure(string): array{int, string|false} */
     private Closure $download;
 
     /**
      * @param null|Closure(): int $clock
-     * @param null|Closure(string): array{0: int, 1: string|false, 2?: int} $download
+     * @param null|Closure(string): array{int, string|false} $download
      */
     public function __construct(
         private KeyStore $store = new YourlsKeyStore(),
@@ -34,26 +34,29 @@ final readonly class SigningKeys
 
     public function resolve(string $issuer, string $kid): Key
     {
+        $key = $this->cached($issuer, $kid, $this->store->read(...));
+        // Check again under the lock: another request may have refreshed the keys or failed meanwhile.
+        return $key ?? $this->store->exclusive(
+            fn(): Key => $this->cached($issuer, $kid, $this->store->readFresh(...)) ?? $this->refresh($issuer, $kid),
+        );
+    }
+
+    /** @param Closure(string): mixed $read */
+    private function cached(string $issuer, string $kid, Closure $read): ?Key
+    {
         $now = ($this->clock)();
-        $key = SigningKeyCache::lookup($this->store->read(self::OPTION), $issuer, $kid, $now);
+        $key = SigningKeyCache::lookup($read(self::OPTION), $issuer, $kid, $now);
         if ($key instanceof Key) {
             return $key;
         }
-
         // A failed refresh must never replace the last good set or extend its lifetime.
-        SigningKeyCache::checkCooldown($this->store->read(self::FAILURE_OPTION), $issuer, $now);
-        return $this->store->exclusive(fn(): Key => $this->refresh($issuer, $kid));
+        SigningKeyCache::checkCooldown($read(self::FAILURE_OPTION), $issuer, $now);
+        return null;
     }
 
     private function refresh(string $issuer, string $kid): Key
     {
-        // Another request may have refreshed the keys or recorded a failure while this one waited.
         $now = ($this->clock)();
-        $key = SigningKeyCache::lookup($this->store->readFresh(self::OPTION), $issuer, $kid, $now);
-        if ($key instanceof Key) {
-            return $key;
-        }
-        SigningKeyCache::checkCooldown($this->store->readFresh(self::FAILURE_OPTION), $issuer, $now);
         try {
             $keys = SigningKeyDownload::fetch($this->download, $issuer);
             $parsed = SigningKeySet::validate($keys);

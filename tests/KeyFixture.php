@@ -66,11 +66,8 @@ final class KeyFixture implements KeyStore
     public function exclusive(Closure $work): mixed
     {
         ++$this->locks;
-        $other = $this->whileLocked;
-        $this->whileLocked = null;
-        if ($other instanceof Closure) {
-            $other();
-        }
+        [$other, $this->whileLocked] = [$this->whileLocked, null];
+        $other?->__invoke();
         return $work();
     }
 

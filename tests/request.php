@@ -139,9 +139,9 @@ if ($case === 'same identity') {
     exit();
 }
 if (str_starts_with($case, 'bookmarklet')) {
-    require_once YOURLS_INC . '/functions-kses.php';
-    require_once YOURLS_INC . '/functions-formatting.php';
-    require_once YOURLS_INC . '/functions-html.php';
+    foreach (['kses', 'formatting', 'html'] as $part) {
+        require_once YOURLS_INC . "/functions-{$part}.php";
+    }
     // A cross-site link would carry these. The values exercise escaping on the confirmation page.
     $_GET = ['u' => 'https://example.com/"><script>x</script>', 'k' => 'kw"><b>'];
     if ($case === 'bookmarklet jsonp') {
@@ -151,12 +151,11 @@ if (str_starts_with($case, 'bookmarklet')) {
         echo 'denied';
         exit();
     }
-    if ($case === 'bookmarklet confirmed') {
-        $_GET['cf_access_nonce'] = yourls_create_nonce('cf_access_bookmarklet');
-    }
-    if ($case === 'bookmarklet forged nonce') {
-        $_GET['cf_access_nonce'] = yourls_create_nonce('cf_access_bookmarklet', user: 'someone-else@example.org');
-    }
+    $_GET['cf_access_nonce'] = match ($case) {
+        'bookmarklet confirmed' => yourls_create_nonce('cf_access_bookmarklet'),
+        'bookmarklet forged nonce' => yourls_create_nonce('cf_access_bookmarklet', user: 'someone-else@example.org'),
+        default => null,
+    };
     ob_start();
     register_shutdown_function(static function () {
         $html = (string) ob_get_clean();
@@ -177,14 +176,13 @@ if (str_starts_with($case, 'bookmarklet')) {
     exit();
 }
 if ($case === 'logout shared nonce') {
-    // functions-html.php and the translation functions are not loaded here.
+    // Core's yourls_die() renders a full page. Record only its status. Translations need core's autoloader.
     // @mago-expect lint:function-name
-    function yourls__(string $text, string $domain = 'default'): string
+    function yourls__(string $text): string
     {
         return $text;
     }
 
-    // Record the status that core would send.
     function yourls_die(string $message = '', string $title = '', int $header_code = 200): never
     {
         http_response_code($header_code);

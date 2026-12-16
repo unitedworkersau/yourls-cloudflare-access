@@ -304,17 +304,11 @@ check(
     $serviceSignature !== '' && \yourls_auth_signature('api-service') === $serviceSignature,
     name: 'preserve explicit service account signature',
 );
-$coreLogout =
-    'Hello (<a href="https://example.org/admin/index.php?action=logout&nonce='
-    . \yourls_create_nonce('admin_logout', user: 'logout')
-    . '">Logout</a>)';
-$boundLogout = \yourls_apply_filter('logout_link', $coreLogout);
-if (!is_string($boundLogout)) {
-    throw new RuntimeException('The logout link filter must return a string.');
-}
 check(
-    str_contains($boundLogout, 'nonce=' . \yourls_create_nonce('admin_logout', user: $claims['email']))
-    && !str_contains($boundLogout, 'nonce=' . \yourls_create_nonce('admin_logout', user: 'logout')),
+    \yourls_create_nonce('admin_logout', user: 'logout') === \yourls_create_nonce(
+        'admin_logout',
+        user: $claims['email'],
+    ),
     name: 'bind the logout link to the signed-in identity',
 );
 check(\yourls_restrict_remote_title_fetch(), name: 'keep the title fetch SSRF check for signed-in users');
@@ -394,6 +388,13 @@ foreach ([
     );
 }
 
+$logged = [
+    'failed refresh' => [
+        'RuntimeException (Unable to refresh signing keys.)',
+        'RuntimeException (Unable to fetch signing keys (HTTP 503).)',
+    ],
+    'unconfigured' => ['Missing Cloudflare Access configuration'],
+];
 foreach ([
     'activate' => 'activated',
     'refuse activation' => 'refused',
@@ -426,15 +427,8 @@ foreach ([
     if ($actual !== $expected) {
         throw new RuntimeException("{$case} returned [{$actual}] instead of [{$expected}]. {$errors}");
     }
-    if ($case === 'failed refresh') {
-        check(
-            str_contains($errors, 'RuntimeException (Unable to refresh signing keys.)')
-            && str_contains($errors, 'RuntimeException (Unable to fetch signing keys (HTTP 503).)'),
-            name: 'log why a key refresh failed',
-        );
-    }
-    if ($case === 'unconfigured') {
-        check(str_contains($errors, 'Missing Cloudflare Access configuration'), name: 'log a configuration error');
+    foreach ($logged[$case] ?? [] as $message) {
+        check(str_contains($errors, $message), "{$case} logs {$message}");
     }
     if ($case === 'storage failure') {
         check(
