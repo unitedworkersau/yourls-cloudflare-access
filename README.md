@@ -25,31 +25,50 @@ Manage staff accounts in Cloudflare Access. Staff sign in once. YOURLS uses the 
 
 ## Install and activate
 
-Place the plugin in `user/plugins/yourls-cloudflare-access`. From that directory, run
+1. Place the plugin in `user/plugins/yourls-cloudflare-access` and install its dependencies there:
 
-```sh
-composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader
-```
+   ```sh
+   composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader
+   ```
 
-In `user/config.php`, keep `YOURLS_PRIVATE` set to `true`. Replace these examples with your lowercase team domain (no scheme) and 64-character hexadecimal application audience (AUD) tag. No Cloudflare management API token is needed.
+2. In `user/config.php`, keep `YOURLS_PRIVATE` set to `true` and add the Access settings. No Cloudflare API token is needed.
 
-```php
-define('YOURLS_CF_ACCESS_TEAM_DOMAIN', 'your-team.cloudflareaccess.com');
-define('YOURLS_CF_ACCESS_AUD', 'REPLACE_WITH_THE_APPLICATION_AUD_TAG');
-```
+   ```php
+   define('YOURLS_CF_ACCESS_TEAM_DOMAIN', 'your-team.cloudflareaccess.com'); // lowercase, no scheme
+   define('YOURLS_CF_ACCESS_AUD', 'REPLACE_WITH_THE_APPLICATION_AUD_TAG');    // 64 hex characters
+   ```
 
-1. Keep server access, back up local login settings and disable competing login plugins.
-2. Open the **protected admin URL**. Sign in through Cloudflare, then as an existing YOURLS administrator. Activate **Cloudflare Access** under **Plugins**. Activation requires a valid assertion on that request. A refused activation names the cause, such as the Access setting to fix.
-3. In a fresh session, check dashboard access, displayed email, logout, rejection of unapproved users, private statistics, public redirects and existing API clients.
-4. Remove local staff accounts only after testing. Retain service accounts for API signatures. If no local accounts remain, define `$yourls_user_passwords = [];`. Give service accounts long random passwords. Arrange a local maintenance account before core upgrades. Sign-in through Access expires any YOURLS login cookie left in the browser. Rotate `YOURLS_COOKIEKEY` only if a kept account signed in through a browser: rotation also changes every API signature token.
+3. Keep server access, back up the login settings in `user/config.php` and deactivate other login plugins.
+4. Open the **protected admin URL**, sign in through Cloudflare, then as an existing YOURLS administrator. Activate **Cloudflare Access** under **Plugins**. Activation needs a valid Cloudflare sign-in on that request; a refused activation names the setting to fix.
+5. In a fresh browser session, check the dashboard, the displayed email, logout, that an unapproved email is refused, private statistics, public redirects and existing API clients.
 
-**Keep the plugin active.** YOURLS silently deactivates a plugin whose `plugin.php` is unreadable or throws while loading, for example during a deploy. Admin then falls back to YOURLS passwords. After each deploy, confirm that `active_plugins` still lists `yourls-cloudflare-access/plugin.php`, or run an automated check that restores it. Such a check can validate the Access settings with `AccessSettings::access()`, as the plugin does on each request. Deactivating the plugin under **Plugins** runs `uninstall.php`, which deletes the stored signing-key set and the last failed refresh and stores `uwu_cloudflare_access_deactivated` so that such a check can tell a deliberate deactivation apart. Activating the plugin again clears it.
+### After testing
 
-**To roll back**, restore a local administrator and deactivate the plugin under **Plugins**. If locked out, temporarily move the plugin outside `user/plugins/`. Keep origin protection enabled and clear stale login cookies when switching login methods.
+- Remove local staff accounts. Keep service accounts for the API, with long random passwords. If none remain, define `$yourls_user_passwords = [];`. Plan a local maintenance account for core upgrades.
+- API clients sign requests with a service account's signature token. Print it from the YOURLS root:
+
+  ```sh
+  php -r "require 'includes/load-yourls.php'; echo yourls_auth_signature('api-user'), PHP_EOL;"
+  ```
+
+- Rotate `YOURLS_COOKIEKEY` only if a kept account signed in through a browser. Rotation also changes every API signature token.
+
+### Keep it active
+
+YOURLS silently deactivates a plugin whose `plugin.php` fails to load, for example mid-deploy, and admin falls back to YOURLS passwords. After each deploy, confirm that `active_plugins` lists `yourls-cloudflare-access/plugin.php`, or automate the check:
+
+- Validate the settings with `AccessSettings::access()`, as the plugin does on each request.
+- Deactivating under **Plugins** deletes the stored signing keys and stores `uwu_cloudflare_access_deactivated`, so a check can tell a deliberate deactivation apart. Activating again clears it.
+- The plugin reads no setting for this. The United Workers deployment adds `define('YOURLS_CF_ACCESS_ENFORCE', true);` so its own deploy check re-enables the plugin.
+
+### Roll back
+
+Restore a local administrator, then deactivate the plugin under **Plugins**. If locked out, move the plugin folder out of `user/plugins/` for a while. Keep origin protection on, and clear old login cookies when switching login methods.
 
 ## Request handling
 
 - **Logout** checks YOURLS's own logout nonce, then signs out of Cloudflare Access too.
+- **Old login cookies**: signing in through Access expires any YOURLS login cookie left in the browser.
 - **Title fetching** keeps the YOURLS check that refuses private and local hosts for signed-in users too.
 
 [Architecture diagrams](architecture.md) cover routing, token verification and signing-key refresh.
