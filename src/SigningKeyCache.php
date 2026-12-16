@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace UnitedWorkers\YourlsAccess;
 
+use Firebase\JWT\JWK;
 use Firebase\JWT\Key;
 use RuntimeException;
 use Throwable;
@@ -50,16 +51,35 @@ final readonly class SigningKeyCache
 
     private static function fresh(mixed $set, string $issuer, string $kid, int $now): ?Key
     {
-        if (!is_array($set) || !is_array($set['keys'] ?? null)) {
+        if (!is_array($set)) {
             return null;
         }
         $age = self::age($set, $issuer, 'fetched', $now);
-        $key = $age < self::SET_LIFETIME ? SigningKeySet::find($set['keys'], $kid) : null;
+        $keys = $age < self::SET_LIFETIME ? self::parse($set) : null;
+        if ($keys === null) {
+            return null;
+        }
+        $key = $keys[$kid] ?? null;
         // Limit extra downloads for unknown key IDs during rotation.
         if (!$key instanceof Key && $age < self::REFRESH_INTERVAL) {
             throw new UnknownSigningKey();
         }
         return $key;
+    }
+
+    /**
+     * A corrupt stored set counts as absent, so the next request refreshes it
+     * instead of failing until the set lifetime ends.
+     *
+     * @return null|array<string, Key>
+     */
+    private static function parse(array $set): ?array
+    {
+        try {
+            return JWK::parseKeySet($set, 'RS256');
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     private static function checkCooldown(mixed $failure, string $issuer, int $now): void

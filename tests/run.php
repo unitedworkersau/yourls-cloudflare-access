@@ -26,9 +26,9 @@ function check(bool $ok, string $name): void
 }
 
 /** @return array{\OpenSSLAsymmetricKey, array<string, string>} */
-function keyPair(string $kid): array
+function keyPair(string $kid, int $bits = 2048): array
 {
-    $private = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+    $private = openssl_pkey_new(['private_key_bits' => $bits, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
     if (!$private instanceof \OpenSSLAsymmetricKey) {
         throw new RuntimeException('Unable to generate RSA test key.');
     }
@@ -158,15 +158,8 @@ check(
 
 foreach ([
     'empty key list' => [],
-    'empty object' => [[]],
     'non-object key alongside a usable key' => [$nextJwk, false],
-    'numeric key ID' => [['kid' => 42] + $jwk],
     'missing exponent alongside a usable key' => [$nextJwk, array_diff_key($jwk, ['e' => true])],
-    'unsupported signing key' => [['alg' => 'RS512'] + $jwk],
-    'invalid modulus' => [['n' => 'invalid!'] + $jwk],
-    'unusable exponent' => [['e' => 'AQ'] + $jwk],
-    'undersized modulus' => [['n' => 'Aw'] + $jwk],
-    'duplicate key IDs' => [$jwk, $jwk],
 ] as $reason => $keys) {
     $fixture = new KeyFixture($team, [$jwk]);
     $access = $fixture->verifier($aud);
@@ -200,6 +193,30 @@ check(
     $access->verify($rotated) === $claims['email'] && $fixture->downloads === 3,
     name: 'refresh again when the cooldown ends',
 );
+
+$fixture = new KeyFixture($team, [$jwk]);
+$access = $fixture->verifier($aud);
+$access->verify($token);
+$fixture->write(SigningKeyCache::OPTION, ['keys' => [false]] + $fixture->snapshot()[SigningKeyCache::OPTION]);
+check(
+    $access->verify($token) === $claims['email'] && $fixture->downloads === 2,
+    name: 'a corrupt stored set is refreshed',
+);
+
+// php-jwt refuses to sign with a key under 2048 bits.
+[$small, $smallJwk] = keyPair('small', bits: 1024);
+$unsigned =
+    JWT::urlsafeB64Encode(json_encode(['typ' => 'JWT', 'alg' => 'RS256', 'kid' => 'small'], JSON_THROW_ON_ERROR))
+    . '.'
+    . JWT::urlsafeB64Encode(json_encode($claims, JSON_THROW_ON_ERROR));
+$smallSignature = '';
+openssl_sign($unsigned, $smallSignature, $small, OPENSSL_ALGO_SHA256);
+$smallToken = $unsigned . '.' . JWT::urlsafeB64Encode($smallSignature);
+check((new KeyFixture($team, [$smallJwk]))
+    ->verifier($aud)
+    ->verify(
+        $smallToken,
+    ) instanceof VerificationUnavailable, name: 'an undersized signing key is unavailable, not a sign-in');
 
 $fixture = new KeyFixture($team, [$jwk]);
 $access = $fixture->verifier($aud);

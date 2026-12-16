@@ -84,7 +84,7 @@ flowchart TD
     Found -->|No| Unknown
 ```
 
-The downloader fetches [Cloudflare’s public keys](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) from `https://<team-domain>/cdn-cgi/access/certs` with `yourls_http_get`, so `YOURLS_PROXY` applies. It does not follow redirects, gives up after 5 seconds and reads at most 128 KiB. [SigningKeySet](src/SigningKeySet.php) checks every key and rejects duplicate IDs. [RsaSigningKey](src/RsaSigningKey.php) checks the RSA parameters and requires a key of at least 2048 bits.
+The downloader fetches [Cloudflare’s public keys](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) from `https://<team-domain>/cdn-cgi/access/certs` with `yourls_http_get`, so `YOURLS_PROXY` applies. It does not follow redirects, gives up after 5 seconds and reads at most 128 KiB. php-jwt's `JWK::parseKeySet` parses the whole set, so one malformed key fails the refresh. The stored set is parsed again on each lookup. A stored set that does not parse counts as absent, so the request refreshes. php-jwt rejects RSA keys under 2048 bits only when it checks a signature, so such a key makes verification unavailable (503).
 
 [KeyStore](src/KeyStore.php) reads and writes stored values. [YourlsKeyStore](src/YourlsKeyStore.php) implements it with two YOURLS options.
 

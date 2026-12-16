@@ -44,9 +44,6 @@ final class SigningKeyDownload
 
     private static function keyList(mixed $keys): array
     {
-        if (!is_array($keys) || !$keys || !array_is_list($keys)) {
-            throw new RuntimeException('Invalid signing keys.');
-        }
-        return $keys;
+        return is_array($keys) ? $keys : throw new RuntimeException('Invalid signing keys.');
     }
 }
