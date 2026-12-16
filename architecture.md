@@ -12,7 +12,7 @@ flowchart TD
     Hook --> Verify["verifyRequest()"]
     Verify -->|Verified email| Account{Requested action}
     Verify -->|SignInDenied| Denied[403 Forbidden]
-    Verify -->|VerificationUnavailable or setup error| Outage[503 Unavailable]
+    Verify -->|VerificationUnavailable, bad Access settings or missing dependencies| Outage[503 Unavailable]
     Account -->|Sign in| Identity{YOURLS_USER}
     Identity -->|Unset| Login[Set email and fire login]
     Identity -->|Same email| Continue[Continue request]
@@ -36,10 +36,13 @@ The configured Team domain must match the token's `iss` claim and is the only so
 ```mermaid
 sequenceDiagram
     participant Hook as plugin.php
+    participant Settings as AccessSettings
     participant Access
     participant Keys as SigningKeys
     participant JWT as firebase/php-jwt
     participant Claims as AccessClaims
+    Hook->>Settings: access()
+    Settings-->>Hook: Access built from the Access settings
     Hook->>Access: verify(assertion)
     Access->>Access: Check size, structure, RS256 and key ID
     Access->>Keys: resolve(team domain, key ID)
@@ -56,8 +59,8 @@ The diagram follows a successful sign-in. [Access](src/Access.php) reads the unv
 | Outcome | Example | YOURLS response |
 | --- | --- | --- |
 | Verified email | Valid application token | Continue to the identity or logout checks |
-| [SignInDenied](src/SignInDenied.php) | Missing assertion, invalid signature, rejected claims or unknown key after a successful refresh | HTTP 403 |
-| [VerificationUnavailable](src/VerificationUnavailable.php) | Required key download failed, key set malformed or storage threw an exception | HTTP 503 |
+| [SignInDenied](src/SignInDenied.php) | Missing assertion, invalid signature, rejected claims, or unknown Key ID within the refresh interval or after a successful Refresh | HTTP 403 |
+| [VerificationUnavailable](src/VerificationUnavailable.php) | Required Refresh failed or is in its refresh cooldown, key set malformed or storage read threw an exception | HTTP 503 |
 
 [AccessSettings](src/AccessSettings.php) reads the Access settings from `user/config.php` and builds `Access`, which checks the Team domain and Application audience tag formats. Requests, activation and the deploy check all validate through it, and its errors name the bad setting, never its value. The hook also returns 503 for invalid Access settings or missing dependencies. Error responses and verified responses use `Cache-Control: no-store, private`. On admin pages core then sends its own no-cache headers. For a 503 the plugin logs the exception chain. It keeps messages from its own code, such as the HTTP status of a failed key download, and logs only the class for library or storage exceptions. Tokens and stack traces are never logged.
 
@@ -86,7 +89,7 @@ flowchart TD
 
 [SigningKeyDownload](src/SigningKeyDownload.php) downloads [Cloudflare’s signing-key set](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) from `https://<team-domain>/cdn-cgi/access/certs` with `yourls_http_get`, so `YOURLS_PROXY` applies. It does not follow redirects, gives up after 5 seconds and reads at most 128 KiB. php-jwt's `JWK::parseKeySet` parses the whole set, so one malformed key fails the Refresh. It indexes a key without a `kid` by its position and keeps the last of duplicate `kid`s; that is acceptable because the set comes only from the configured Team domain over TLS and the token header must name a `kid`. The stored set is parsed again on each lookup. A stored set that does not parse, or whose download time is not an integer between 0 and now, counts as absent, so the request refreshes. php-jwt rejects RSA keys under 2048 bits only when it checks a signature, so such a key makes verification unavailable (503).
 
-[KeyStore](src/KeyStore.php) reads and writes stored values; a missing or non-array value reads as empty. [YourlsKeyStore](src/YourlsKeyStore.php) implements it with two YOURLS options.
+[KeyStore](src/KeyStore.php) reads and writes stored values; a missing or non-array value reads as empty. [YourlsKeyStore](src/YourlsKeyStore.php) implements it with YOURLS options. SigningKeyCache stores two:
 
 | Option | Persisted fields |
 | --- | --- |
@@ -99,7 +102,7 @@ If a write does not persist or throws, the current request still uses the newly 
 
 ## 4. Tools and API credentials
 
-After a successful browser sign-in, the plugin registers two independent hooks. The signature filter protects the browser identity even if a YOURLS template change prevents the notice from rendering.
+Of the hooks the plugin registers after a successful browser sign-in, two independent ones cover API credentials on the Tools page. The signature filter protects the browser identity even if a YOURLS template change prevents the notice from rendering.
 
 ```mermaid
 flowchart TD
