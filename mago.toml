@@ -5,8 +5,6 @@ paths = ["plugin.php", "uninstall.php", "src", "tests"]
 includes = [
     "vendor",
     "../../../includes/functions*.php",
-    "../../../includes/class-mysql.php",
-    "../../../includes/Database/YDB.php",
     "../../../includes/vendor/rmccue/requests/src",
 ]
 

@@ -16,7 +16,7 @@ if ($input === false) {
     throw new RuntimeException('Cannot read request fixture.');
 }
 // The parent process serializes this fixture in tests/run.php.
-/** @var array{site: array{core: string, team: string, audience: string, jwk: array<string, string>, token: string, rotated: string}, case: string, tools: array} $request */
+/** @var array{site: array{core: string, team: string, audience: string, jwk: array<string, string>, token: string, rotated: string}, case: string} $request */
 $request = json_decode($input, associative: true, depth: 16, flags: JSON_THROW_ON_ERROR);
 ['site' => $site, 'case' => $case] = $request;
 
@@ -44,14 +44,11 @@ $yourls_user_passwords = [];
 bootstrapYourls($site, $case);
 $token = $site['token'];
 
-// Tools defines YOURLS_ADMIN itself when rendering the installed page.
-if ($case !== 'tools') {
-    define(match ($case) {
-        'stats' => 'YOURLS_INFOS',
-        'api signature' => 'YOURLS_API',
-        default => 'YOURLS_ADMIN',
-    }, value: true);
-}
+define(match ($case) {
+    'stats' => 'YOURLS_INFOS',
+    'api signature' => 'YOURLS_API',
+    default => 'YOURLS_ADMIN',
+}, value: true);
 
 if ($case === 'activate' || $case === 'refuse activation') {
     function yourls_debug_log(string $message): string
@@ -73,15 +70,6 @@ if ($case === 'activate' || $case === 'refuse activation') {
 
 require __DIR__ . '/../plugin.php';
 yourls_do_action('plugins_loaded');
-if ($case === 'tools') {
-    define('YOURLS_CONFIGFILE', __DIR__ . '/tools/config.php');
-    $_SERVER['HTTP_USER_AGENT'] = 'YOURLS test';
-    $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $token;
-    require __DIR__ . '/tools/variants.php';
-    require $site['core'] . '/admin/tools.php';
-    exit();
-}
-
 if (yourls_is_API()) {
     $yourls_user_passwords = ['api-service' => 'fixture'];
     // YOURLS reads API credentials directly from the request superglobal.

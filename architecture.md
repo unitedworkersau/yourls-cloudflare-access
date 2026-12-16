@@ -100,29 +100,9 @@ Refreshes are not locked. When the set lifetime ends, concurrent requests may ea
 
 If a write does not persist or throws, the current request still uses the newly validated set, including key retirements. Writes are logged, with the exception class, only when they throw: `yourls_update_option` returns false for an unchanged value, so a false return is not treated as an error. Later requests see whatever YOURLS persisted. If the failure time was not saved, the next request needing a refresh can refresh immediately.
 
-## 4. Tools and API credentials
-
-Of the hooks the plugin registers after a successful browser sign-in, two independent ones cover API credentials on the Tools page. The signature filter protects the browser identity even if a YOURLS template change prevents the notice from rendering.
-
-```mermaid
-flowchart TD
-    Signed[Verified browser identity] --> Signature[auth_signature]
-    Signed --> Tools[social_bookmarklet_buttons_after]
-    Signature --> User{Requested username}
-    User -->|Signed-in identity| Empty[Return an empty signature]
-    User -->|Other account| Keep[Keep the original signature]
-    Tools --> Buffer[YourlsTools buffers the page tail]
-    Buffer --> Section{API section identified?}
-    Section -->|Yes| Notice[Replace both examples with service account guidance]
-    Section -->|No| Original[Leave the HTML unchanged]
-```
-
-YOURLS 1.10.6 has no hook for the API section. [YourlsTools](src/YourlsTools.php) locates the translated heading and requires the signature example before the next heading or `</main>`. It preserves the bookmarklets, prefix instructions, following sections and footer.
-
 ## Verification
 
 The [test suite](README.md#tests) runs without a live Cloudflare tunnel or a database. Its YOURLS bootstrap refuses network requests through `shunt_yourls_http_request`; the failed refresh request case replaces that filter with a Cloudflare 503, so the Refresh runs through the production download. Option reads come from test filters, and storing the failure fails and is logged, as a storage error would be in production.
 
 - [KeyFixture](tests/KeyFixture.php) supplies a controlled signing-key clock, simulated downloads and in-memory storage. Token timestamps still use the system clock.
 - [Request tests](tests/request.php) run in separate PHP processes because YOURLS stores the user in a constant and terminates denied requests. The deactivation test runs `uninstall.php` in its own process too, recording the option calls it makes.
-- [Tools tests](tests/run.php) render the installed `admin/tools.php` with a [test configuration](tests/tools/config.php) and [disconnected database wrapper](tests/tools/db.php). [Template variations](tests/tools/variants.php) exercise translations, missing markers and adjacent content.

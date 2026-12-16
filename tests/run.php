@@ -319,19 +319,10 @@ $default = \yourls_shunt_default();
 $auth = static fn() => \yourls_apply_filter('shunt_is_valid_user', $default);
 check($auth() === $default && !defined('YOURLS_USER'), name: 'public requests unchanged');
 define('YOURLS_ADMIN', value: true);
-$serviceSignature = \yourls_auth_signature('api-service');
 $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $token;
 check(\yourls_is_valid_user() === true && YOURLS_USER === $claims['email'], name: 'YOURLS login with no local users');
 check(\yourls_is_valid_user() === true && \yourls_did_action('login') === 1, name: 'one login hook per request');
 check(\yourls_did_action('pre_setcookie') === 0, name: 'no persistent YOURLS login cookie');
-check(
-    \yourls_auth_signature() === '' && \yourls_auth_signature($claims['email']) === '',
-    name: 'suppress only the browser credential',
-);
-check(
-    $serviceSignature !== '' && \yourls_auth_signature('api-service') === $serviceSignature,
-    name: 'preserve explicit service account signature',
-);
 check(
     \yourls_create_nonce('admin_logout', user: 'logout') === \yourls_create_nonce(
         'admin_logout',
@@ -342,7 +333,7 @@ check(
 check(\yourls_restrict_remote_title_fetch(), name: 'keep the title fetch SSRF check for signed-in users');
 
 /** @return array{string, string} */
-function runRequest(array $site, string $case, array $tools = []): array
+function runRequest(array $site, string $case): array
 {
     $pipes = [];
     $process = proc_open(
@@ -357,7 +348,7 @@ function runRequest(array $site, string $case, array $tools = []): array
     if ($process === false) {
         throw new RuntimeException("Cannot start request test: {$case}");
     }
-    fwrite($pipes[0], json_encode(['site' => $site, 'case' => $case, 'tools' => $tools], JSON_THROW_ON_ERROR));
+    fwrite($pipes[0], json_encode(['site' => $site, 'case' => $case], JSON_THROW_ON_ERROR));
     fclose($pipes[0]);
     $actual = stream_get_contents($pipes[1]);
     $errors = stream_get_contents($pipes[2]);
@@ -367,49 +358,6 @@ function runRequest(array $site, string $case, array $tools = []): array
         throw new RuntimeException("Cannot render {$case}. {$errors}");
     }
     return [$actual, $errors];
-}
-
-$following = '<h2 id="extra">More tools</h2><p>Extra content</p>';
-foreach ([
-    'installed page' => [],
-    'translated headings' => ['translations' => [
-        'Secure passwordless API call' => 'Accès à l’API',
-        'Prefix-n-Shorten' => 'Préfixe',
-    ]],
-    'following section' => ['changes' => ['</main>' => $following . '</main>'], 'preserve' => $following],
-    'missing heading' => ['changes' => ['<h2>Secure passwordless API call</h2>' => ''], 'fallback' => true],
-    'missing example' => ['changes' => ['?signature=' => '?token='], 'fallback' => true],
-    'missing end' => ['changes' => ['</main>' => ''], 'fallback' => true],
-] as $name => $variant) {
-    [$html, $errors] = runRequest($site, case: 'tools', tools: $variant);
-    if ($errors !== '') {
-        throw new RuntimeException("Tools ({$name}) emitted warnings. {$errors}");
-    }
-    $prefix = $variant['translations']['Prefix-n-Shorten'] ?? 'Prefix-n-Shorten';
-    $beforeFooter = (string) strstr($html, needle: '<footer', before_needle: true);
-    check(
-        str_contains($beforeFooter, 'class="bookmarklet"')
-        && str_contains($beforeFooter, $prefix)
-        && str_contains($beforeFooter, '</main>') === (($variant['changes']['</main>'] ?? null) !== '')
-        && str_contains($html, '</footer>')
-        && str_contains($html, $variant['preserve'] ?? ''),
-        "Tools ({$name}) preserves bookmarklets, prefix instructions, later sections and footer",
-    );
-    if ($variant['fallback'] ?? false) {
-        check(
-            !str_contains($html, 'service account')
-            && str_contains($html, 'yourls-api.php?timestamp=')
-            && str_contains($html, '<strong><code></code></strong>'),
-            "Tools ({$name}) keeps the original section without the browser credential",
-        );
-        continue;
-    }
-    check(
-        substr_count($html, needle: 'service account') === 1
-        && !str_contains($html, 'yourls-api.php?')
-        && !str_contains($html, 'signature='),
-        "Tools ({$name}) replaces both API examples with service account guidance",
-    );
 }
 
 [$deactivation] = runRequest($site, case: 'deactivate');

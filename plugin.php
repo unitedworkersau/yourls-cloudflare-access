@@ -114,8 +114,6 @@ function failureCause(Throwable $throwable): string
 // callback name, so repeated calls register nothing new.
 function signedIn(): void
 {
-    yourls_add_filter('auth_signature', __NAMESPACE__ . '\\filterSignature', PHP_INT_MAX, accepted_args: 2);
-    yourls_add_action('social_bookmarklet_buttons_after', YourlsTools::class . '::startNotice', PHP_INT_MAX);
     yourls_add_filter('create_nonce', __NAMESPACE__ . '\\bindLogoutNonce', PHP_INT_MAX, accepted_args: 3);
     yourls_add_action('bookmarklet', __NAMESPACE__ . '\\confirmBookmarklet', priority: 1);
     // Core trusts signed-in users to fetch titles from private hosts. Keep the SSRF check on.
@@ -173,11 +171,6 @@ function confirmBookmarklet(): void
         $fields,
     );
     exit();
-}
-
-function filterSignature(string $signature, string|false $username): string
-{
-    return $username === YOURLS_USER ? '' : $signature;
 }
 
 function unavailable(string $cause): never

@@ -47,7 +47,7 @@ define('YOURLS_CF_ACCESS_AUD', 'REPLACE_WITH_THE_APPLICATION_AUD_TAG');
 - **Logout** links carry a nonce bound to the signed-in email instead of the shared YOURLS logout nonce.
 - **Title fetching** keeps the YOURLS check that refuses private and local hosts for signed-in users too.
 
-[Architecture diagrams](architecture.md) cover routing, token verification, signing-key refresh and API credentials on the Tools page.
+[Architecture diagrams](architecture.md) cover routing, token verification and signing-key refresh.
 
 ## Tests
 
