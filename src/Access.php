@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace UnitedWorkers\YourlsAccess;
 
 use Firebase\JWT\JWT;
+use Firebase\JWT\Key;
 use InvalidArgumentException;
 use Throwable;
 use UnexpectedValueException;
@@ -54,12 +55,24 @@ final readonly class Access
         }
 
         try {
-            $claims = JWT::decode($token, $key);
+            $claims = self::decode($token, $key);
             return AccessClaims::verifiedEmail($claims, $this->issuer, $this->audience);
         } catch (UnexpectedValueException) {
             return new SignInDenied();
         } catch (Throwable $throwable) {
             return new VerificationUnavailable($throwable);
+        }
+    }
+
+    // php-jwt applies leeway to nbf, iat and exp. AccessClaims still rejects any expired token.
+    private static function decode(#[\SensitiveParameter] string $token, Key $key): \stdClass
+    {
+        $leeway = JWT::$leeway;
+        JWT::$leeway = AccessClaims::CLOCK_SKEW;
+        try {
+            return JWT::decode($token, $key);
+        } finally {
+            JWT::$leeway = $leeway;
         }
     }
 

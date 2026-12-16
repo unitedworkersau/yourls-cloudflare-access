@@ -79,7 +79,7 @@ final readonly class SigningKeys
     {
         [$status, $body] = ($this->download)($issuer . '/cdn-cgi/access/certs');
         if (!is_string($body) || $status !== 200) {
-            throw new RuntimeException('Unable to fetch signing keys.');
+            throw new RuntimeException("Unable to fetch signing keys (HTTP {$status}).");
         }
         return self::keyList(
             json_decode($body, associative: true, depth: 12, flags: JSON_THROW_ON_ERROR)['keys'] ?? null,

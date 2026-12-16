@@ -97,14 +97,19 @@ foreach ([
     'iss' => 'https://other.cloudflareaccess.com',
     'aud' => ['other'],
     'exp' => time() - 1,
-    'iat' => time() + 60,
-    'nbf' => time() + 60,
+    'iat' => time() + AccessClaims::CLOCK_SKEW + 5,
+    'nbf' => time() + AccessClaims::CLOCK_SKEW + 5,
     'type' => 'org',
     'sub' => '',
     'email' => '<invalid>',
 ] as $claim => $value) {
     check($access->verify($sign([$claim => $value] + $claims)) instanceof SignInDenied, "invalid {$claim}");
 }
+foreach (['iat', 'nbf'] as $claim) {
+    check($access->verify($sign([$claim => time() + 5]
+    + $claims)) === $claims['email'], "tolerate a fast {$claim} clock");
+}
+check(JWT::$leeway === 0, name: 'restore the shared JWT leeway');
 foreach (['iss', 'aud', 'email', 'sub', 'type', 'exp', 'iat'] as $claim) {
     $partial = $claims;
     unset($partial[$claim]);
@@ -372,6 +377,16 @@ foreach ([
     [$actual, $errors] = runRequest($site, $case);
     if ($actual !== $expected) {
         throw new RuntimeException("{$case} returned [{$actual}] instead of [{$expected}]. {$errors}");
+    }
+    if ($case === 'failed refresh') {
+        check(
+            str_contains($errors, 'RuntimeException (Unable to refresh signing keys.)')
+            && str_contains($errors, 'RuntimeException (Unable to fetch signing keys (HTTP 503).)'),
+            name: 'log why a key refresh failed',
+        );
+    }
+    if ($case === 'unconfigured') {
+        check(str_contains($errors, 'Missing Cloudflare Access configuration'), name: 'log a configuration error');
     }
     if ($case === 'storage failure') {
         check(

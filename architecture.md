@@ -50,7 +50,7 @@ sequenceDiagram
     Access-->>Hook: Email for this request
 ```
 
-The diagram follows a successful sign-in. [Access](src/Access.php) reads the unverified header only to check the algorithm and select a key. [AccessClaims](src/AccessClaims.php) checks the exact issuer, application token type, audience membership, expiry, issue time, subject and email. The email comes from the signed claims. The separate email header is ignored.
+The diagram follows a successful sign-in. [Access](src/Access.php) reads the unverified header only to check the algorithm and select a key. [AccessClaims](src/AccessClaims.php) checks the exact issuer, application token type, audience membership, expiry, issue time, subject and email. Issue and not-before times tolerate 60 seconds of clock skew. Expiry does not. The email comes from the signed claims. The separate email header is ignored.
 
 | Outcome | Example | YOURLS response |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ The diagram follows a successful sign-in. [Access](src/Access.php) reads the unv
 | [SignInDenied](src/SignInDenied.php) | Missing assertion, invalid signature, rejected claims or unknown key after a successful refresh | HTTP 403 |
 | [VerificationUnavailable](src/VerificationUnavailable.php) | Required key download failed, key set malformed or storage threw an exception | HTTP 503 |
 
-The hook also returns 503 for invalid configuration or missing dependencies. Both error responses use `Cache-Control: no-store`. For a 503 the plugin logs the exception class and omits the message, token and stack trace.
+The hook also returns 503 for invalid configuration or missing dependencies. Error responses and verified responses use `Cache-Control: no-store`. On admin pages core then sends its own no-cache headers. For a 503 the plugin logs the exception chain. It keeps messages from its own code, such as the HTTP status of a failed key download, and logs only the class for library or storage exceptions. Tokens and stack traces are never logged.
 
 ## 3. Signing-key refresh
 

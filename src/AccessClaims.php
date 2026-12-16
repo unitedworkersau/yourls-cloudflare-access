@@ -8,6 +8,9 @@ use UnexpectedValueException;
 
 final class AccessClaims
 {
+    /** Seconds an origin clock may lag Cloudflare. Applies to issue and not-before times only. */
+    public const int CLOCK_SKEW = 60;
+
     public static function verifiedEmail(\stdClass $payload, string $issuer, string $audience): string
     {
         $claims = (array) $payload
@@ -29,7 +32,7 @@ final class AccessClaims
             || !is_int($claims['exp'])
             || $claims['exp'] <= $now
             || !is_int($claims['iat'])
-            || $claims['iat'] > $now
+            || $claims['iat'] > ($now + self::CLOCK_SKEW)
             || !is_string($claims['sub'])
             || $claims['sub'] === ''
             || !is_string($claims['email'])

@@ -85,7 +85,7 @@ function authenticate(mixed $previous, ?SigningKeys $keys = null): mixed
     try {
         $email = verifyRequest($keys);
     } catch (Throwable $throwable) {
-        unavailable($throwable::class);
+        unavailable(failureCause($throwable));
     }
     if ($email instanceof SignInDenied) {
         deny(403, message: 'A valid Cloudflare Access sign-in is required.');
@@ -112,7 +112,24 @@ function authenticate(mixed $previous, ?SigningKeys $keys = null): mixed
         yourls_set_user($email);
         yourls_do_action('login');
     }
+    preventCaching();
     return true;
+}
+
+// Without Composer the autoloader is absent, so fall back to the class name.
+function failureCause(Throwable $throwable): string
+{
+    return class_exists(VerificationUnavailable::class)
+        ? VerificationUnavailable::describe($throwable)
+        : $throwable::class;
+}
+
+// Core sends no-cache headers on admin pages only. Keep private statistics out of shared caches.
+function preventCaching(): void
+{
+    if (!headers_sent()) {
+        header('Cache-Control: no-store, private');
+    }
 }
 
 function filterSignature(string $signature, string|false $username): string

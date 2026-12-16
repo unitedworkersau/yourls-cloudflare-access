@@ -10,10 +10,11 @@ Manage staff accounts in Cloudflare Access. Staff sign in once. YOURLS uses the 
 
 ## Set up Cloudflare first
 
-1. Protect `/admin/` and all subpaths, including AJAX. Protect the entire staging hostname. On public shorteners, leave ordinary short links public.
-2. For private statistics, cover `/keyword+`, `/keyword+all` and direct statistics URLs with the same application. Missing assertions return HTTP 403.
-3. Select [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/). In an Allow policy, list approved addresses under **Include → Emails**. Review all Allow policies. If required, [enable independent MFA](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/independent-mfa/) and enforce it for this application.
-4. Block direct origin access, including install and upgrade routes that skip plugins. Forward `Cf-Access-Jwt-Assertion` unchanged. Disable admin response caching.
+1. Protect `/admin/` and all subpaths, including AJAX. Protect the entire staging hostname. On public shorteners, leave ordinary short links public. Leave `/yourls-api.php` outside Access so API clients keep using YOURLS service accounts.
+2. For private statistics, cover `/keyword+`, `/keyword+all` and direct statistics URLs with the same application. Missing assertions return HTTP 403. A separate application has a different AUD tag, so the plugin rejects its tokens.
+3. Select [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/). In an Allow policy, list approved addresses under **Include → Emails**. Review all Allow policies. If required, [enable independent MFA](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/independent-mfa/) and enforce it for this application. Set the application cookie's SameSite attribute to Lax or Strict, because YOURLS creates bookmarklet links from a plain GET request. Keep the session duration short: the plugin cannot revoke a token before it expires.
+4. Block direct origin access with Cloudflare Tunnel, Authenticated Origin Pulls or a firewall that admits only Cloudflare. This includes `install.php` and `upgrade.php`, which skip plugins. Forward `Cf-Access-Jwt-Assertion` unchanged. Never cache admin or statistics responses; verified responses send `Cache-Control: no-store`.
+5. Synchronise the origin clock with NTP. The plugin tolerates 60 seconds of skew in `iat` and `nbf`. Expiry is exact.
 
 ## Install and activate
 
@@ -33,7 +34,9 @@ define('YOURLS_CF_ACCESS_AUD', 'REPLACE_WITH_THE_APPLICATION_AUD_TAG');
 1. Keep server access, back up local login settings and disable competing login plugins.
 2. Open the **protected admin URL**. Sign in through Cloudflare, then as an existing YOURLS administrator. Activate **Cloudflare Access** under **Plugins**. Activation requires a valid assertion on that request.
 3. In a fresh session, check dashboard access, displayed email, logout, rejection of unapproved users, private statistics, public redirects and existing API clients.
-4. Remove local staff accounts only after testing. Retain service accounts for API signatures. If no local accounts remain, define `$yourls_user_passwords = [];`. Arrange a local maintenance account before core upgrades.
+4. Remove local staff accounts only after testing. Retain service accounts for API signatures. If no local accounts remain, define `$yourls_user_passwords = [];`. Give service accounts long random passwords. Arrange a local maintenance account before core upgrades. Rotate `YOURLS_COOKIEKEY` when switching, because existing YOURLS login cookies never expire on the server.
+
+**Keep the plugin active.** YOURLS silently deactivates a plugin whose `plugin.php` is unreadable or throws while loading, for example during a deploy. Admin then falls back to YOURLS passwords. After each deploy, confirm that `active_plugins` still lists `yourls-cloudflare-access/plugin.php`, or run an automated check that restores it.
 
 **To roll back**, restore a local administrator and deactivate the plugin. If locked out, temporarily move the plugin outside `user/plugins/`. Keep origin protection enabled and clear stale login cookies when switching login methods.
 
