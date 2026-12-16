@@ -141,7 +141,7 @@ if (str_starts_with($case, 'bookmarklet')) {
     echo 'proceed';
     exit();
 }
-if ($case === 'logout shared nonce') {
+if ($case === 'logout forged nonce') {
     // Core's yourls_die() renders a full page. Record only its status. Translations need core's autoloader.
     // @mago-expect lint:function-name
     function yourls__(string $text): string
@@ -156,10 +156,13 @@ if ($case === 'logout shared nonce') {
     }
 }
 $logoutDestination = null;
-if ($case === 'logout' || $case === 'logout shared nonce') {
+if ($case === 'logout' || $case === 'logout forged nonce') {
     $_GET['action'] = 'logout';
-    // Core's own link uses the shared user 'logout'. The plugin requires the signed-in identity.
-    $_GET['nonce'] = yourls_create_nonce('admin_logout', user: $case === 'logout' ? 'test@example.org' : 'logout');
+    // Core signs its logout link for the shared user 'logout'.
+    $_GET['nonce'] = yourls_create_nonce(
+        'admin_logout',
+        user: $case === 'logout' ? 'logout' : 'someone-else@example.org',
+    );
     yourls_add_filter('redirect_location', static function (string $location, int $code) use (&$logoutDestination) {
         if ($code === 302 && yourls_did_action('logout') && yourls_did_action('pre_setcookie')) {
             $logoutDestination = $location;

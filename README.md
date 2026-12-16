@@ -44,7 +44,7 @@ define('YOURLS_CF_ACCESS_AUD', 'REPLACE_WITH_THE_APPLICATION_AUD_TAG');
 ## Request handling
 
 - **Bookmarklets** ask for confirmation. YOURLS creates bookmarklet links from a plain GET request, so any website could otherwise make a signed-in browser create links. Instant (JSONP) bookmarklets are disabled.
-- **Logout** links carry a nonce bound to the signed-in email instead of the shared YOURLS logout nonce.
+- **Logout** checks YOURLS's own logout nonce, then signs out of Cloudflare Access too.
 - **Title fetching** keeps the YOURLS check that refuses private and local hosts for signed-in users too.
 
 [Architecture diagrams](architecture.md) cover routing, token verification and signing-key refresh.

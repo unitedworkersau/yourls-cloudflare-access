@@ -323,13 +323,6 @@ $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $token;
 check(\yourls_is_valid_user() === true && YOURLS_USER === $claims['email'], name: 'YOURLS login with no local users');
 check(\yourls_is_valid_user() === true && \yourls_did_action('login') === 1, name: 'one login hook per request');
 check(\yourls_did_action('pre_setcookie') === 0, name: 'no persistent YOURLS login cookie');
-check(
-    \yourls_create_nonce('admin_logout', user: 'logout') === \yourls_create_nonce(
-        'admin_logout',
-        user: $claims['email'],
-    ),
-    name: 'bind the logout link to the signed-in identity',
-);
 check(\yourls_restrict_remote_title_fetch(), name: 'keep the title fetch SSRF check for signed-in users');
 
 /** @return array{string, string} */
@@ -396,7 +389,7 @@ foreach ([
     'api signature' => 'api-service',
     'conflicting identity' => '403',
     'logout' => '/cdn-cgi/access/logout',
-    'logout shared nonce' => '403',
+    'logout forged nonce' => '403',
     'bookmarklet jsonp' => 'instant disabled',
     'bookmarklet forged nonce' => 'confirm',
     'bookmarklet confirmed' => 'proceed',

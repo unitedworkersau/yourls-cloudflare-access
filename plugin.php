@@ -83,8 +83,8 @@ function authenticate(mixed $previous): mixed
 
     if (($_GET['action'] ?? null) === 'logout') {
         $nonce = $_POST['nonce'] ?? $_GET['nonce'] ?? '';
-        // bindLogoutNonce() signs the logout link for this identity.
-        yourls_verify_nonce('admin_logout', is_string($nonce) ? $nonce : '', user: $email);
+        // Core signs every logout link for the shared user 'logout'.
+        yourls_verify_nonce('admin_logout', is_string($nonce) ? $nonce : '', user: 'logout');
         yourls_do_action('logout');
         yourls_store_cookie('');
         yourls_redirect('/cdn-cgi/access/logout', code: 302);
@@ -114,7 +114,6 @@ function failureCause(Throwable $throwable): string
 // callback name, so repeated calls register nothing new.
 function signedIn(): void
 {
-    yourls_add_filter('create_nonce', __NAMESPACE__ . '\\bindLogoutNonce', PHP_INT_MAX, accepted_args: 3);
     yourls_add_action('bookmarklet', __NAMESPACE__ . '\\confirmBookmarklet', priority: 1);
     // Core trusts signed-in users to fetch titles from private hosts. Keep the SSRF check on.
     yourls_add_filter('restrict_remote_title_fetch', function_name: 'yourls_return_true', priority: PHP_INT_MAX);
@@ -126,12 +125,6 @@ function signedIn(): void
         yourls_store_cookie('');
         unset($_COOKIE[$cookie]);
     }
-}
-
-// Core signs every logout link for the shared user 'logout'. Sign it for YOURLS_USER, the default.
-function bindLogoutNonce(string $nonce, string $action, mixed $user): string
-{
-    return $action === 'admin_logout' && $user === 'logout' ? yourls_create_nonce($action) : $nonce;
 }
 
 // Core creates bookmarklet links from a plain GET request, so any site could make a signed-in
