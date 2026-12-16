@@ -15,8 +15,8 @@ final readonly class VerificationUnavailable
         $this->cause = self::describe($cause);
     }
 
-    // For the server log only, never the browser. Stack traces are left out, and no message
-    // in the chain quotes the token: php-jwt never puts it in an exception message.
+    // For the server log only, never the browser. No message in the chain can quote the token:
+    // php-jwt uses fixed or OpenSSL messages, and storage and download errors never see it.
     public static function describe(Throwable $throwable): string
     {
         $parts = [];
