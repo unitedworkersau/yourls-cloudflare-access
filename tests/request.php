@@ -140,3 +140,7 @@ register_shutdown_function(static function () use (&$logoutDestination) {
     echo $logoutDestination ?? ($status >= 400 || !defined('YOURLS_USER') ? $status : (string) YOURLS_USER);
 });
 require YOURLS_INC . '/auth.php';
+if ($case === 'bookmarklet') {
+    // admin/index.php fires this for ?u= or ?up= just before it creates the link.
+    yourls_do_action('bookmarklet');
+}

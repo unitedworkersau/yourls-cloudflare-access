@@ -12,7 +12,7 @@ Manage staff accounts in Cloudflare Access. Staff sign in once. YOURLS uses the 
 ## Set up Cloudflare first
 
 1. Protect `/admin/` and all subpaths, including AJAX. Protect the entire staging hostname. On public shorteners, leave ordinary short links public. Leave `/yourls-api.php` outside Access so API clients keep using YOURLS service accounts.
-2. Block bookmarklets with a WAF custom rule. YOURLS creates a link from a plain GET request to the admin with `?u=` or `?up=` and no nonce, so any site could make a signed-in browser create a link, and YOURLS has no setting to disable bookmarklets. Open the domain, then **Security → Security rules → Create rule → Custom rules**. Name the rule `Block YOURLS bookmarklets`, select **Edit expression**, enter the expression below and choose the action **Block**. If YOURLS is installed in a subdirectory, add it to both paths.
+2. Optionally, add a WAF custom rule that blocks bookmarklet requests at Cloudflare. The plugin already refuses them (YOURLS creates a link from a plain GET to the admin with `?u=` or `?up=` and no nonce, and has no setting to disable bookmarklets). The rule stops the plain form before it reaches the origin, but an encoded parameter name such as `%75` gets past it, so it is an extra layer, not a replacement. Open the domain, then **Security → Security rules → Create rule → Custom rules**. Name the rule `Block YOURLS bookmarklets`, select **Edit expression**, enter the expression below and choose the action **Block**. If YOURLS is installed in a subdirectory, add it to both paths.
 
    ```
    (http.request.uri.path in {"/admin/" "/admin/index.php"} and any(http.request.uri.args.names[*] in {"u" "up"}))

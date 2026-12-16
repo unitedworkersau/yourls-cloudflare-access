@@ -390,6 +390,7 @@ foreach ([
     'conflicting identity' => '403',
     'logout' => '/cdn-cgi/access/logout',
     'logout forged nonce' => '403',
+    'bookmarklet' => '403',
 ] as $case => $expected) {
     [$actual, $errors] = runRequest($site, $case);
     if ($actual !== $expected) {
