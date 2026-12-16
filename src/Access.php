@@ -20,15 +20,19 @@ final readonly class Access
         private SigningKeys $signingKeys = new SigningKeys(),
     ) {
         if (!preg_match('/\A[a-z0-9][a-z0-9-]{0,62}\.cloudflareaccess\.com\z/', $teamDomain)) {
-            throw new InvalidArgumentException('The team domain must be a *.cloudflareaccess.com host.');
+            throw new InvalidArgumentException(
+                'YOURLS_CF_ACCESS_TEAM_DOMAIN must be a *.cloudflareaccess.com team domain.',
+            );
         }
         if ($teamDomain === 'cf-cloudflare-quicktunnels.cloudflareaccess.com') {
             throw new InvalidArgumentException(
-                'The team domain must be your own *.cloudflareaccess.com host, not the Quick Tunnel domain.',
+                'YOURLS_CF_ACCESS_TEAM_DOMAIN must be a *.cloudflareaccess.com team domain, not the Quick Tunnel domain.',
             );
         }
         if (!preg_match('/\A[a-f0-9]{64}\z/', $audience)) {
-            throw new InvalidArgumentException('The application audience tag must be 64 lowercase hex characters.');
+            throw new InvalidArgumentException(
+                'YOURLS_CF_ACCESS_AUD must be the application audience tag: 64 lowercase hex characters.',
+            );
         }
 
         $this->issuer = 'https://' . $teamDomain;

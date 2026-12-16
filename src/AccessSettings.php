@@ -25,11 +25,8 @@ final class AccessSettings
         if (!defined($name)) {
             throw new RuntimeException("{$name} is not defined.");
         }
-        return self::asString($name, constant($name));
-    }
-
-    private static function asString(string $name, mixed $value): string
-    {
+        // @mago-expect analysis:mixed-assignment
+        $value = constant($name);
         if (!is_string($value)) {
             throw new RuntimeException("{$name} must be a string.");
         }

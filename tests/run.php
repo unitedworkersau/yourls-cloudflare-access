@@ -68,13 +68,21 @@ $claims = [
 $sign = static fn(array $data): string => JWT::encode($data, $private, 'RS256', 'first');
 $token = $sign($claims);
 foreach ([
-    'untrusted key host' => ['example.invalid', $aud, 'The team domain must be a *.cloudflareaccess.com host.'],
+    'untrusted key host' => [
+        'example.invalid',
+        $aud,
+        'YOURLS_CF_ACCESS_TEAM_DOMAIN must be a *.cloudflareaccess.com team domain.',
+    ],
     'shared Quick Tunnel issuer' => [
         'cf-cloudflare-quicktunnels.cloudflareaccess.com',
         $aud,
-        'The team domain must be your own *.cloudflareaccess.com host, not the Quick Tunnel domain.',
+        'YOURLS_CF_ACCESS_TEAM_DOMAIN must be a *.cloudflareaccess.com team domain, not the Quick Tunnel domain.',
     ],
-    'empty audience' => [$team, '', 'The application audience tag must be 64 lowercase hex characters.'],
+    'empty audience' => [
+        $team,
+        '',
+        'YOURLS_CF_ACCESS_AUD must be the application audience tag: 64 lowercase hex characters.',
+    ],
 ] as $reason => [$domain, $audience, $message]) {
     try {
         new Access($domain, $audience);
