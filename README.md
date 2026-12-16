@@ -4,8 +4,8 @@ Manage staff accounts in Cloudflare Access. Staff sign in once. YOURLS uses the 
 
 ## Requirements
 
-- Private YOURLS (tested on 1.10.6), PHP 8.x (8.3 or later), cURL, OpenSSL and Composer 2.
-- HTTPS and outbound PHP access to Cloudflare’s public signing keys.
+- Private YOURLS (tested on 1.10.6), PHP 8.x (8.3 or later), OpenSSL and Composer 2.
+- HTTPS and outbound PHP access to Cloudflare’s public signing keys, directly or through `YOURLS_PROXY`.
 - Staff identities with an email claim. Access service tokens have none and are rejected; use YOURLS service accounts for automation.
 - A dedicated [Cloudflare Access self-hosted application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/). Quick Tunnels support PIN testing, but the plugin rejects their shared issuer.
 

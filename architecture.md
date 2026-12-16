@@ -84,7 +84,7 @@ flowchart TD
     Found -->|No| Unknown
 ```
 
-The downloader fetches [Cloudflare’s public keys](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) from `https://<team-domain>/cdn-cgi/access/certs`. [SigningKeySet](src/SigningKeySet.php) checks every key and rejects duplicate IDs. [RsaSigningKey](src/RsaSigningKey.php) checks the RSA parameters and requires a key of at least 2048 bits.
+The downloader fetches [Cloudflare’s public keys](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) from `https://<team-domain>/cdn-cgi/access/certs` with `yourls_http_get`, so `YOURLS_PROXY` applies. It does not follow redirects, gives up after 5 seconds and reads at most 128 KiB. [SigningKeySet](src/SigningKeySet.php) checks every key and rejects duplicate IDs. [RsaSigningKey](src/RsaSigningKey.php) checks the RSA parameters and requires a key of at least 2048 bits.
 
 [KeyStore](src/KeyStore.php) reads and writes stored values. [YourlsKeyStore](src/YourlsKeyStore.php) implements it with two YOURLS options.
 
@@ -118,7 +118,7 @@ YOURLS 1.10.6 has no hook for the API section. [YourlsTools](src/YourlsTools.php
 
 ## Verification
 
-The [test suite](README.md#tests) runs without a live Cloudflare tunnel or a database.
+The [test suite](README.md#tests) runs without a live Cloudflare tunnel or a database. Its YOURLS bootstrap refuses network requests through `shunt_yourls_http_request`.
 
 - [KeyFixture](tests/KeyFixture.php) supplies a controlled key-cache clock, simulated downloads and in-memory storage. Token timestamps still use the system clock.
 - [Request tests](tests/request.php) run in separate PHP processes because YOURLS stores the user in a constant and terminates denied requests.

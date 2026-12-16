@@ -277,6 +277,16 @@ $site = [
 ];
 $yourls_user_passwords = [];
 bootstrapYourls($site);
+// On a transport error YOURLS returns the logged message instead of a response.
+\yourls_remove_filter('shunt_yourls_http_request', function_to_remove: 'refuseNetwork');
+\yourls_add_filter('shunt_yourls_http_request', static fn() => 'Could not resolve host');
+$offline = (new Access($team, $aud, new SigningKeys(new KeyFixture($team, []))))->verify($token);
+check(
+    $offline instanceof VerificationUnavailable
+    && str_contains($offline->cause, 'no HTTP response')
+    && !str_contains($offline->cause, 'resolve host'),
+    name: 'a download without an HTTP response is unavailable',
+);
 require __DIR__ . '/../plugin.php';
 \yourls_do_action('plugins_loaded');
 $default = \yourls_shunt_default();
@@ -309,7 +319,7 @@ function runRequest(array $site, string $case, array $tools = []): array
 {
     $pipes = [];
     $process = proc_open(
-        [PHP_BINARY, '-d', 'disable_functions=curl_exec', '-d', 'error_log=php://stderr', __DIR__ . '/request.php'],
+        [PHP_BINARY, '-d', 'error_log=php://stderr', __DIR__ . '/request.php'],
         [
             ['pipe', 'r'],
             ['pipe', 'w'],

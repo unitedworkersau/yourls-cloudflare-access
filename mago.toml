@@ -7,6 +7,7 @@ includes = [
     "../../../includes/functions*.php",
     "../../../includes/class-mysql.php",
     "../../../includes/Database/YDB.php",
+    "../../../includes/vendor/rmccue/requests/src",
 ]
 
 [linter.rules.function-name]

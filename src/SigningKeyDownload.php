@@ -6,31 +6,28 @@ namespace UnitedWorkers\YourlsAccess;
 
 use Closure;
 use RuntimeException;
+use WpOrg\Requests\Response;
 
 final class SigningKeyDownload
 {
     /** @return array{int, string} */
     public static function httpGet(string $url): array
     {
-        $curl = curl_init($url);
-        if (!$curl instanceof \CurlHandle) {
-            throw new RuntimeException('Unable to initialize signing key request.');
-        }
-        curl_setopt_array($curl, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_CONNECTTIMEOUT => 2,
-            CURLOPT_TIMEOUT => 5,
-            CURLOPT_MAXFILESIZE => 131_072,
+        // YOURLS returns the logged message on a transport error, and another plugin's
+        // shunt_yourls_http_request filter can return anything.
+        // @mago-expect analysis:mixed-assignment
+        $response = yourls_http_get($url, options: [
+            // Requests would follow a redirect from https to http.
+            'follow_redirects' => false,
+            'timeout' => 5,
+            'connect_timeout' => 2,
+            // Requests truncates rather than aborts, so an oversized set fails as invalid JSON.
+            'max_bytes' => 131_072,
         ]);
-        $body = curl_exec($curl);
-        if (!is_string($body)) {
-            // DNS, TLS and timeout failures all report HTTP 0. The cURL error number tells them apart.
-            throw new RuntimeException('Unable to fetch signing keys (cURL error ' . curl_errno($curl) . ').');
+        if (!$response instanceof Response) {
+            throw new RuntimeException('Unable to fetch signing keys (no HTTP response).');
         }
-        /** @var int $status */
-        $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-        return [$status, $body];
+        return [(int) $response->status_code, $response->body];
     }
 
     /** @param Closure(string): array{int, string|false} $download */

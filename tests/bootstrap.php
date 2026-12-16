@@ -8,6 +8,11 @@ if (PHP_SAPI !== 'cli') {
     exit();
 }
 
+function refuseNetwork(): never
+{
+    throw new LogicException('Tests must not reach the network.');
+}
+
 /** @param array{core: string, team: string, audience: string, jwk: array<string, string>, token: string, rotated: string} $site */
 function bootstrapYourls(array $site, string $case = 'admin'): KeyFixture
 {
@@ -31,6 +36,7 @@ function bootstrapYourls(array $site, string $case = 'admin'): KeyFixture
     require YOURLS_INC . '/functions-http.php';
 
     yourls_add_filter('shunt_option_defer_md5_warning', static fn() => false);
+    yourls_add_filter('shunt_yourls_http_request', function_name: 'refuseNetwork');
 
     // Prime options inside each request so a slow test run cannot age the parent's cache.
     require_once __DIR__ . '/../vendor/autoload.php';
