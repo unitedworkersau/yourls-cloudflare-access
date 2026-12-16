@@ -23,8 +23,6 @@ if (!defined('YOURLS_ABSPATH')) {
     exit();
 }
 
-const BOOKMARKLET_NONCE = 'cf_access_nonce';
-
 const CACHE_CONTROL = 'Cache-Control: no-store, private';
 
 function verifyRequest(): string|SignInDenied|VerificationUnavailable
@@ -114,7 +112,6 @@ function failureCause(Throwable $throwable): string
 // callback name, so repeated calls register nothing new.
 function signedIn(): void
 {
-    yourls_add_action('bookmarklet', __NAMESPACE__ . '\\confirmBookmarklet', priority: 1);
     // Core trusts signed-in users to fetch titles from private hosts. Keep the SSRF check on.
     yourls_add_filter('restrict_remote_title_fetch', function_name: 'yourls_return_true', priority: PHP_INT_MAX);
     // Core sends no-cache on admin pages and nothing on statistics. Send no-store as headers go out.
@@ -125,45 +122,6 @@ function signedIn(): void
         yourls_store_cookie('');
         unset($_COOKIE[$cookie]);
     }
-}
-
-// Core creates bookmarklet links from a plain GET request, so any site could make a signed-in
-// browser create one. Require a confirmation carrying a nonce bound to the signed-in identity.
-function confirmBookmarklet(): void
-{
-    $nonce = $_GET[BOOKMARKLET_NONCE] ?? null;
-    if (is_string($nonce) && hash_equals(yourls_create_nonce('cf_access_bookmarklet'), $nonce)) {
-        return;
-    }
-    header('X-Frame-Options: DENY');
-    header("Content-Security-Policy: frame-ancestors 'none'");
-    if (($_GET['jsonp'] ?? null) === 'yourls') {
-        yourls_content_type_header('application/javascript');
-        exit("yourls_callback({'short_url':'','message':'Instant bookmarklets are disabled. Use Shorten instead.'});");
-    }
-    $fields = yourls_nonce_field('cf_access_bookmarklet', BOOKMARKLET_NONCE, echo: false);
-    foreach ($_GET as $name => $value) {
-        if (!is_string($name) || !is_string($value) || $name === BOOKMARKLET_NONCE) {
-            continue;
-        }
-        $fields .=
-            '<input type="hidden" name="' . yourls_esc_attr($name) . '" value="' . yourls_esc_attr($value) . '">';
-    }
-    $url = $_GET['u'] ?? implode('', array_filter(
-        [$_GET['up'] ?? '', $_GET['us'] ?? '', $_GET['ur'] ?? ''],
-        is_string(...),
-    ));
-    yourls_content_type_header('text/html');
-    printf(
-        '<!DOCTYPE html><html><head><meta charset="utf-8"><title>%1$s</title></head><body>'
-        . '<h1>%1$s</h1><p><code>%2$s</code></p><form method="get" action="%3$s">%4$s'
-        . '<button type="submit">%1$s</button></form></body></html>',
-        yourls_esc_html('Create short link'),
-        yourls_esc_html(is_string($url) ? $url : ''),
-        yourls_esc_attr(yourls_admin_url('index.php')),
-        $fields,
-    );
-    exit();
 }
 
 function unavailable(string $cause): never

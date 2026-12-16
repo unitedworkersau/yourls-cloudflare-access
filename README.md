@@ -12,10 +12,16 @@ Manage staff accounts in Cloudflare Access. Staff sign in once. YOURLS uses the 
 ## Set up Cloudflare first
 
 1. Protect `/admin/` and all subpaths, including AJAX. Protect the entire staging hostname. On public shorteners, leave ordinary short links public. Leave `/yourls-api.php` outside Access so API clients keep using YOURLS service accounts.
-2. For private statistics, cover `/keyword+`, `/keyword+all` and direct statistics URLs with the same application. Missing assertions return HTTP 403. A separate application has a different AUD tag, so the plugin rejects its tokens.
-3. Select [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/). In an Allow policy, list approved addresses under **Include → Emails**. Review all Allow policies. If required, [enable independent MFA](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/independent-mfa/) and enforce it for this application. Set the application cookie's SameSite attribute to Lax or Strict. Keep the session duration short: the plugin cannot revoke a token before it expires.
-4. Block direct origin access with Cloudflare Tunnel, Authenticated Origin Pulls or a firewall that admits only Cloudflare. This includes `install.php` and `upgrade.php`, which skip plugins. Forward `Cf-Access-Jwt-Assertion` unchanged. Never cache admin or statistics responses; every response the plugin sends, signed in, denied (403) or unavailable (503), carries `Cache-Control: no-store, private`.
-5. Synchronise the origin clock with NTP. The plugin tolerates 60 seconds of skew in `iat` and `nbf`. Expiry is exact.
+2. Block bookmarklets with a WAF custom rule. YOURLS creates a link from a plain GET request to the admin with `?u=` or `?up=` and no nonce, so any site could make a signed-in browser create a link, and YOURLS has no setting to disable bookmarklets. Open the domain, then **Security → Security rules → Create rule → Custom rules**. Name the rule `Block YOURLS bookmarklets`, select **Edit expression**, enter the expression below and choose the action **Block**. If YOURLS is installed in a subdirectory, add it to both paths.
+
+   ```
+   (http.request.uri.path in {"/admin/" "/admin/index.php"} and any(http.request.uri.args.names[*] in {"u" "up"}))
+   ```
+
+3. For private statistics, cover `/keyword+`, `/keyword+all` and direct statistics URLs with the same application. Missing assertions return HTTP 403. A separate application has a different AUD tag, so the plugin rejects its tokens.
+4. Select [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/). In an Allow policy, list approved addresses under **Include → Emails**. Review all Allow policies. If required, [enable independent MFA](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/independent-mfa/) and enforce it for this application. Set the application cookie's SameSite attribute to Lax or Strict. Keep the session duration short: the plugin cannot revoke a token before it expires.
+5. Block direct origin access with Cloudflare Tunnel, Authenticated Origin Pulls or a firewall that admits only Cloudflare. This includes `install.php` and `upgrade.php`, which skip plugins. Forward `Cf-Access-Jwt-Assertion` unchanged. Never cache admin or statistics responses; every response the plugin sends, signed in, denied (403) or unavailable (503), carries `Cache-Control: no-store, private`.
+6. Synchronise the origin clock with NTP. The plugin tolerates 60 seconds of skew in `iat` and `nbf`. Expiry is exact.
 
 ## Install and activate
 
@@ -43,7 +49,6 @@ define('YOURLS_CF_ACCESS_AUD', 'REPLACE_WITH_THE_APPLICATION_AUD_TAG');
 
 ## Request handling
 
-- **Bookmarklets** ask for confirmation. YOURLS creates bookmarklet links from a plain GET request, so any website could otherwise make a signed-in browser create links. Instant (JSONP) bookmarklets are disabled.
 - **Logout** checks YOURLS's own logout nonce, then signs out of Cloudflare Access too.
 - **Title fetching** keeps the YOURLS check that refuses private and local hosts for signed-in users too.
 

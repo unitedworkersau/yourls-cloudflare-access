@@ -27,7 +27,7 @@ flowchart TD
 - **Activation** requires a verified assertion on the activating request. Otherwise the plugin refuses activation and names the cause: a bad Access setting, a denied sign-in or unavailable verification.
 - **Sign-in** reuses the verified email within the current PHP request. It creates no local staff account, PHP session or persistent YOURLS login cookie.
 - **Logout** requires a valid assertion and YOURLS's own logout nonce, which core signs for the shared user `logout`. The plugin fires `logout`, clears the YOURLS cookie and redirects to [Cloudflare’s logout endpoint](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/) at `/cdn-cgi/access/logout`. This can sign the user out of other Access applications.
-- **Bookmarklets** stop at the core `bookmarklet` action until the request carries a nonce bound to the verified email. Without one, the plugin returns a confirmation page that cannot be framed. Instant (JSONP) bookmarklets receive a callback saying they are disabled.
+- **Bookmarklets** are blocked by a [Cloudflare WAF custom rule](README.md#set-up-cloudflare-first), not by the plugin.
 
 ## 2. Token verification
 

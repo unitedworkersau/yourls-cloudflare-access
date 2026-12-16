@@ -104,43 +104,6 @@ if ($case === 'conflicting identity') {
     // Another login method already signed in a different user for this request.
     yourls_set_user('someone-else@example.org');
 }
-if (str_starts_with($case, 'bookmarklet')) {
-    foreach (['kses', 'formatting', 'html'] as $part) {
-        require_once YOURLS_INC . "/functions-{$part}.php";
-    }
-    // A cross-site link would carry these. The values exercise escaping on the confirmation page.
-    $_GET = ['u' => 'https://example.com/"><script>x</script>', 'k' => 'kw"><b>'];
-    if ($case === 'bookmarklet jsonp') {
-        $_GET['jsonp'] = 'yourls';
-    }
-    if (yourls_is_valid_user() !== true) {
-        echo 'denied';
-        exit();
-    }
-    $_GET['cf_access_nonce'] = match ($case) {
-        'bookmarklet confirmed' => yourls_create_nonce('cf_access_bookmarklet'),
-        'bookmarklet forged nonce' => yourls_create_nonce('cf_access_bookmarklet', user: 'someone-else@example.org'),
-        default => null,
-    };
-    ob_start();
-    register_shutdown_function(static function () {
-        $html = (string) ob_get_clean();
-        echo match (true) {
-            str_contains($html, 'yourls_callback(') && str_contains($html, 'disabled') => 'instant disabled',
-            str_contains($html, '<form')
-                && str_contains($html, 'name="cf_access_nonce"')
-                && str_contains($html, 'value="kw&quot;&gt;&lt;b&gt;"')
-                && !str_contains($html, '<script>')
-                && !str_contains($html, '<b>')
-                => 'confirm',
-            $html === 'proceed' => 'proceed',
-            default => 'unexpected: ' . $html,
-        };
-    });
-    yourls_do_action('bookmarklet');
-    echo 'proceed';
-    exit();
-}
 if ($case === 'logout forged nonce') {
     // Core's yourls_die() renders a full page. Record only its status. Translations need core's autoloader.
     // @mago-expect lint:function-name
