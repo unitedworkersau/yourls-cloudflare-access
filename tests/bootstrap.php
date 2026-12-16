@@ -38,7 +38,7 @@ function bootstrapYourls(array $site, string $case = 'admin'): KeyFixture
     yourls_add_filter('shunt_option_defer_md5_warning', static fn() => false);
     yourls_add_filter('shunt_yourls_http_request', function_name: 'refuseNetwork');
 
-    // Prime options inside each request so a slow test run cannot age the parent's cache.
+    // Prime options inside each request so a slow test run cannot age the parent's stored set.
     require_once __DIR__ . '/../vendor/autoload.php';
     require_once __DIR__ . '/KeyFixture.php';
     $fixture = new KeyFixture($team, [$site['jwk']]);

@@ -6,7 +6,8 @@ namespace UnitedWorkers\YourlsAccess;
 
 interface KeyStore
 {
-    public function read(string $name): mixed;
+    /** @return array<array-key, mixed> empty when nothing usable is stored */
+    public function read(string $name): array;
 
     public function write(string $name, array $value): void;
 }

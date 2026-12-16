@@ -9,11 +9,9 @@ use Firebase\JWT\Key;
 use RuntimeException;
 use Throwable;
 
-// Owns the stored signing-key set and the last failed refresh: their format, the set lifetime,
-// the refresh interval and the refresh cooldown.
 final readonly class SigningKeyCache
 {
-    public const string OPTION = 'uwu_cloudflare_access_jwks';
+    public const string SET_OPTION = 'uwu_cloudflare_access_jwks';
     public const string FAILURE_OPTION = 'uwu_cloudflare_access_jwks_failure';
     private const int SET_LIFETIME = 3600;
     private const int REFRESH_INTERVAL = 60;
@@ -24,24 +22,37 @@ final readonly class SigningKeyCache
     ) {}
 
     /**
-     * The cached key, or null when a refresh is due.
-     *
      * @throws UnknownSigningKey when the set is younger than the refresh interval
      * @throws RuntimeException during the refresh cooldown
      */
-    public function key(string $issuer, string $kid, int $now): ?Key
+    public function storedKey(string $issuer, string $kid, int $now): ?Key
     {
-        $key = self::fresh($this->store->read(self::OPTION), $issuer, $kid, $now);
-        if (!$key instanceof Key) {
-            // A failed refresh must never replace the last good set or extend its lifetime.
-            self::checkCooldown($this->store->read(self::FAILURE_OPTION), $issuer, $now);
+        $set = $this->store->read(self::SET_OPTION);
+        $age = self::age($set, $issuer, 'fetched', $now);
+        $keys = $age < self::SET_LIFETIME ? self::parseStored($set) : [];
+        if (array_key_exists($kid, $keys)) {
+            return $keys[$kid];
         }
-        return $key;
+        // Limit extra downloads for unknown key IDs during rotation.
+        if ($keys !== [] && $age < self::REFRESH_INTERVAL) {
+            throw new UnknownSigningKey();
+        }
+        // A failed refresh must never replace the last good set or extend its lifetime.
+        if (self::age($this->store->read(self::FAILURE_OPTION), $issuer, 'at', $now) < self::REFRESH_COOLDOWN) {
+            throw new RuntimeException('Signing key refresh temporarily unavailable.');
+        }
+        return null;
     }
 
-    public function remember(string $issuer, array $keys, int $fetched): void
+    /** @return array<string, Key> */
+    public static function parse(array $keys): array
     {
-        $this->save(self::OPTION, ['issuer' => $issuer, 'fetched' => $fetched, 'keys' => $keys]);
+        return JWK::parseKeySet(['keys' => $keys], 'RS256');
+    }
+
+    public function remember(string $issuer, array $keys, int $downloaded): void
+    {
+        $this->save(self::SET_OPTION, ['issuer' => $issuer, 'fetched' => $downloaded, 'keys' => $keys]);
     }
 
     public function rememberFailure(string $issuer, int $at): void
@@ -49,43 +60,18 @@ final readonly class SigningKeyCache
         $this->save(self::FAILURE_OPTION, ['issuer' => $issuer, 'at' => $at]);
     }
 
-    private static function fresh(mixed $set, string $issuer, string $kid, int $now): ?Key
-    {
-        if (!is_array($set)) {
-            return null;
-        }
-        $age = self::age($set, $issuer, 'fetched', $now);
-        $keys = $age < self::SET_LIFETIME ? self::parse($set) : null;
-        if ($keys === null) {
-            return null;
-        }
-        $key = $keys[$kid] ?? null;
-        // Limit extra downloads for unknown key IDs during rotation.
-        if (!$key instanceof Key && $age < self::REFRESH_INTERVAL) {
-            throw new UnknownSigningKey();
-        }
-        return $key;
-    }
-
     /**
      * A corrupt stored set counts as absent, so the next request refreshes it
      * instead of failing until the set lifetime ends.
      *
-     * @return null|array<string, Key>
+     * @return array<string, Key>
      */
-    private static function parse(array $set): ?array
+    private static function parseStored(array $set): array
     {
         try {
-            return JWK::parseKeySet($set, 'RS256');
+            return is_array($set['keys'] ?? null) ? self::parse($set['keys']) : [];
         } catch (Throwable) {
-            return null;
-        }
-    }
-
-    private static function checkCooldown(mixed $failure, string $issuer, int $now): void
-    {
-        if (is_array($failure) && self::age($failure, $issuer, 'at', $now) < self::REFRESH_COOLDOWN) {
-            throw new RuntimeException('Signing key refresh temporarily unavailable.');
+            return [];
         }
     }
 
@@ -99,12 +85,16 @@ final readonly class SigningKeyCache
         }
     }
 
-    // Treats a record from another issuer, or with a time outside 0..now, as infinitely old.
-    private static function age(array $entry, string $issuer, string $field, int $now): int
+    private static function age(array $record, string $issuer, string $field, int $now): int
     {
-        $time = filter_var($entry[$field] ?? null, FILTER_VALIDATE_INT, [
-            'options' => ['min_range' => 0, 'max_range' => $now],
-        ]);
-        return ($entry['issuer'] ?? null) === $issuer && is_int($time) ? $now - $time : PHP_INT_MAX;
+        if (
+            ($record['issuer'] ?? null) !== $issuer
+            || !is_int($record[$field] ?? null)
+            || $record[$field] < 0
+            || $record[$field] > $now
+        ) {
+            return PHP_INT_MAX;
+        }
+        return $now - $record[$field];
     }
 }

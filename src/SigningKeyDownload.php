@@ -25,25 +25,22 @@ final class SigningKeyDownload
             'max_bytes' => 131_072,
         ]);
         if (!$response instanceof Response) {
-            throw new RuntimeException('Unable to fetch signing keys (no HTTP response).');
+            throw new RuntimeException('Unable to download signing keys (no HTTP response).');
         }
         return [(int) $response->status_code, $response->body];
     }
 
     /** @param Closure(string): array{int, string|false} $download */
-    public static function fetch(Closure $download, string $issuer): array
+    public static function keys(Closure $download, string $issuer): array
     {
         [$status, $body] = $download($issuer . '/cdn-cgi/access/certs');
         if (!is_string($body) || $status !== 200) {
-            throw new RuntimeException("Unable to fetch signing keys (HTTP {$status}).");
+            throw new RuntimeException("Unable to download signing keys (HTTP {$status}).");
         }
-        return self::keyList(
-            json_decode($body, associative: true, depth: 12, flags: JSON_THROW_ON_ERROR)['keys'] ?? null,
-        );
-    }
-
-    private static function keyList(mixed $keys): array
-    {
-        return is_array($keys) ? $keys : throw new RuntimeException('Invalid signing keys.');
+        // @mago-expect analysis:mixed-assignment
+        $set = json_decode($body, associative: true, depth: 12, flags: JSON_THROW_ON_ERROR);
+        return is_array($set) && is_array($set['keys'] ?? null)
+            ? $set['keys']
+            : throw new RuntimeException('Invalid signing keys.');
     }
 }

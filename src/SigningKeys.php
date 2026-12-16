@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace UnitedWorkers\YourlsAccess;
 
 use Closure;
-use Firebase\JWT\JWK;
 use Firebase\JWT\Key;
 use RuntimeException;
 use Throwable;
@@ -34,15 +33,15 @@ final readonly class SigningKeys
 
     public function resolve(string $issuer, string $kid): Key
     {
-        return $this->cache->key($issuer, $kid, ($this->clock)()) ?? $this->refresh($issuer, $kid);
+        return $this->cache->storedKey($issuer, $kid, ($this->clock)()) ?? $this->refresh($issuer, $kid);
     }
 
     private function refresh(string $issuer, string $kid): Key
     {
         $now = ($this->clock)();
         try {
-            $keys = SigningKeyDownload::fetch($this->download, $issuer);
-            $parsed = JWK::parseKeySet(['keys' => $keys], 'RS256');
+            $keys = SigningKeyDownload::keys($this->download, $issuer);
+            $parsed = SigningKeyCache::parse($keys);
         } catch (Throwable $throwable) {
             $this->cache->rememberFailure($issuer, ($this->clock)());
             throw new RuntimeException('Unable to refresh signing keys.', 0, $throwable);

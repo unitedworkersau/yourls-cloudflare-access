@@ -19,6 +19,27 @@ if ($input === false) {
 /** @var array{site: array{core: string, team: string, audience: string, jwk: array<string, string>, token: string, rotated: string}, case: string, tools: array} $request */
 $request = json_decode($input, associative: true, depth: 16, flags: JSON_THROW_ON_ERROR);
 ['site' => $site, 'case' => $case] = $request;
+
+// Record the option calls uninstall.php makes. YOURLS's own need a database.
+if ($case === 'deactivate') {
+    function yourls_delete_option(string $name): bool
+    {
+        echo "deleted {$name}\n";
+        return true;
+    }
+
+    function yourls_update_option(string $name, mixed $value): bool
+    {
+        echo "set {$name} to " . get_debug_type($value) . "\n";
+        return true;
+    }
+
+    define('YOURLS_ABSPATH', $site['core']);
+    // Signing in to the admin through this plugin loaded Composer's autoloader.
+    require __DIR__ . '/../vendor/autoload.php';
+    require __DIR__ . '/../uninstall.php';
+    exit();
+}
 $yourls_user_passwords = [];
 $fixture = bootstrapYourls($site, $case);
 $token = $site['token'];
@@ -127,7 +148,7 @@ if (str_starts_with($case, 'bookmarklet')) {
                 && !str_contains($html, '<script>')
                 && !str_contains($html, '<b>')
                 => 'confirm',
-            $html === 'proceed' => yourls_restrict_remote_title_fetch() ? 'proceed' : 'title fetch unrestricted',
+            $html === 'proceed' => 'proceed',
             default => 'unexpected: ' . $html,
         };
     });

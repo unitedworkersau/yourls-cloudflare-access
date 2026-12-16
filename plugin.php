@@ -222,5 +222,5 @@ yourls_add_action('activated_' . basename(__DIR__) . '/plugin.php', static fn() 
     'uwu_cloudflare_access_deactivated',
 ));
 
-// Load the verifier lazily so public redirects never need Composer or a key fetch.
+// Load the verifier lazily so public redirects never need Composer or a key download.
 yourls_add_filter('shunt_is_valid_user', __NAMESPACE__ . '\\authenticate', PHP_INT_MAX, accepted_args: 1);

@@ -94,7 +94,7 @@ check($fixture->downloads === 0, name: 'invalid tokens trigger no key download')
 check($access->verify($token) === $claims['email'], name: 'signed application identity');
 check(
     $access->verify($token) === $claims['email'] && $fixture->downloads === 1,
-    name: 'reuse cached keys without a download',
+    name: 'reuse the stored set without a download',
 );
 check(
     $access->verify(JWT::encode($claims, $next, 'RS256', 'first')) instanceof SignInDenied,
@@ -140,14 +140,14 @@ check($access->verify($token) === $claims['email'] && $fixture->downloads === 2,
 $fixture->now++;
 check(
     $access->verify($token) instanceof VerificationUnavailable,
-    name: 'expired at 3600 seconds and refresh unavailable',
+    name: 'set lifetime ends at 3600 seconds and refresh unavailable',
 );
 $fixture->status = 200;
 $fixture->keys = [$nextJwk];
 $fixture->now += 59;
 check(
     $access->verify($token) instanceof VerificationUnavailable && $fixture->downloads === 3,
-    name: 'expired keys stay unusable during the refresh cooldown',
+    name: 'keys past their set lifetime stay unusable during the refresh cooldown',
 );
 $fixture->now++;
 check($access->verify($token) instanceof SignInDenied, name: 'valid rotation retires the previous key');
@@ -164,7 +164,7 @@ foreach ([
     $fixture = new KeyFixture($team, [$jwk]);
     $access = $fixture->verifier($aud);
     $primed = $access->verify($token) === $claims['email'];
-    // The original keys expire one second before the refresh cooldown ends.
+    // The original set lifetime ends one second before the refresh cooldown does.
     $fixture->now += 3541;
     $fixture->keys = $keys;
     check(
@@ -194,14 +194,19 @@ check(
     name: 'refresh again when the cooldown ends',
 );
 
-$fixture = new KeyFixture($team, [$jwk]);
-$access = $fixture->verifier($aud);
-$access->verify($token);
-$fixture->write(SigningKeyCache::OPTION, ['keys' => [false]] + $fixture->snapshot()[SigningKeyCache::OPTION]);
-check(
-    $access->verify($token) === $claims['email'] && $fixture->downloads === 2,
-    name: 'a corrupt stored set is refreshed',
-);
+foreach ([
+    'unparsable key' => ['keys' => [false]],
+    'download time as text' => ['fetched' => (string) time()],
+] as $reason => $corruption) {
+    $fixture = new KeyFixture($team, [$jwk]);
+    $access = $fixture->verifier($aud);
+    $access->verify($token);
+    $fixture->write(SigningKeyCache::SET_OPTION, $corruption + $fixture->snapshot()[SigningKeyCache::SET_OPTION]);
+    check(
+        $access->verify($token) === $claims['email'] && $fixture->downloads === 2,
+        "a corrupt stored set is refreshed ({$reason})",
+    );
+}
 
 // php-jwt refuses to sign with a key under 2048 bits.
 [$small, $smallJwk] = keyPair('small', bits: 1024);
@@ -234,11 +239,11 @@ $access = $fixture->verifier($aud);
 $fixture->writesToFail = 1;
 check(
     $access->verify($token) === $claims['email'] && $fixture->downloads === 1,
-    name: 'validated download works even if the cache write fails',
+    name: 'a validated download works even if storing the set fails',
 );
 check(
     $fixture->verifier($aud)->verify($token) === $claims['email'] && $fixture->downloads === 2,
-    name: 'retry a missed cache write without a cooldown',
+    name: 'refresh again without a cooldown when the set was not stored',
 );
 
 $fixture = new KeyFixture($team, [$jwk]);
@@ -267,13 +272,6 @@ check(
     name: 'a storage error keeps the download failure cause',
 );
 
-$uninstall = (string) file_get_contents(__DIR__ . '/../uninstall.php');
-check(
-    str_contains($uninstall, "'" . SigningKeyCache::OPTION . "'")
-    && str_contains($uninstall, "'" . SigningKeyCache::FAILURE_OPTION . "'"),
-    name: 'deactivation deletes the stored signing-key set and failure',
-);
-
 // Exercise the actual hook dispatcher if the plugin is installed in YOURLS.
 $core = getenv('YOURLS_ROOT');
 if (!$core) {
@@ -294,13 +292,12 @@ $site = [
 ];
 $yourls_user_passwords = [];
 bootstrapYourls($site);
-// On a transport error YOURLS returns the logged message instead of a response.
 \yourls_remove_filter('shunt_yourls_http_request', function_to_remove: 'refuseNetwork');
 \yourls_add_filter('shunt_yourls_http_request', static fn() => 'Could not resolve host');
 $offline = (new Access($team, $aud, new SigningKeys(new KeyFixture($team, []))))->verify($token);
 check(
     $offline instanceof VerificationUnavailable
-    && str_contains($offline->cause, 'no HTTP response')
+    && str_contains($offline->cause, 'Unable to download signing keys (no HTTP response)')
     && !str_contains($offline->cause, 'resolve host'),
     name: 'a download without an HTTP response is unavailable',
 );
@@ -330,6 +327,7 @@ check(
     ),
     name: 'bind the logout link to the signed-in identity',
 );
+check(\yourls_restrict_remote_title_fetch(), name: 'keep the title fetch SSRF check for signed-in users');
 
 /** @return array{string, string} */
 function runRequest(array $site, string $case, array $tools = []): array
@@ -375,6 +373,16 @@ foreach ([
     if ($errors !== '') {
         throw new RuntimeException("Tools ({$name}) emitted warnings. {$errors}");
     }
+    $prefix = $variant['translations']['Prefix-n-Shorten'] ?? 'Prefix-n-Shorten';
+    $beforeFooter = (string) strstr($html, needle: '<footer', before_needle: true);
+    check(
+        str_contains($beforeFooter, 'class="bookmarklet"')
+        && str_contains($beforeFooter, $prefix)
+        && str_contains($beforeFooter, '</main>') === (($variant['changes']['</main>'] ?? null) !== '')
+        && str_contains($html, '</footer>')
+        && str_contains($html, $variant['preserve'] ?? ''),
+        "Tools ({$name}) preserves bookmarklets, prefix instructions, later sections and footer",
+    );
     if ($variant['fallback'] ?? false) {
         check(
             !str_contains($html, 'service account')
@@ -384,17 +392,6 @@ foreach ([
         );
         continue;
     }
-    // Only these variants change the page, so only they can damage the rest of it.
-    $prefix = $variant['translations']['Prefix-n-Shorten'] ?? 'Prefix-n-Shorten';
-    $beforeFooter = (string) strstr($html, needle: '<footer', before_needle: true);
-    check(
-        str_contains($beforeFooter, 'class="bookmarklet"')
-        && str_contains($beforeFooter, $prefix)
-        && str_contains($beforeFooter, '</main>')
-        && str_contains($html, '</footer>')
-        && str_contains($html, $variant['preserve'] ?? ''),
-        "Tools ({$name}) preserves bookmarklets, prefix instructions, later sections and footer",
-    );
     check(
         substr_count($html, needle: 'service account') === 1
         && !str_contains($html, 'yourls-api.php?')
@@ -403,10 +400,18 @@ foreach ([
     );
 }
 
+[$deactivation] = runRequest($site, case: 'deactivate');
+check(
+    $deactivation
+    === "deleted uwu_cloudflare_access_jwks\ndeleted uwu_cloudflare_access_jwks_failure\n"
+        . "set uwu_cloudflare_access_deactivated to int\n",
+    name: 'deactivation deletes the stored signing-key set and failure',
+);
+
 $logged = [
     'failed refresh' => [
         'RuntimeException (Unable to refresh signing keys.)',
-        'RuntimeException (Unable to fetch signing keys (HTTP 503).)',
+        'RuntimeException (Unable to download signing keys (HTTP 503).)',
     ],
     'unconfigured' => ['Missing Cloudflare Access configuration'],
 ];

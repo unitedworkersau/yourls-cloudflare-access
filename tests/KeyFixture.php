@@ -49,9 +49,9 @@ final class KeyFixture implements KeyStore
         return [$this->status, json_encode(['keys' => $this->keys], JSON_THROW_ON_ERROR)];
     }
 
-    public function read(string $name): mixed
+    public function read(string $name): array
     {
-        return $this->options[$name] ?? false;
+        return $this->options[$name] ?? [];
     }
 
     public function write(string $name, array $value): void

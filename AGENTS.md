@@ -4,7 +4,7 @@ This plugin is a **thin wrapper**. Cloudflare Access is the authentication syste
 
 ## Guardrails
 
-- **Reuse first.** Before writing code, look for what already does the job: Cloudflare Access settings, php-jwt (`vendor/firebase/php-jwt`), or YOURLS core (`../../../includes`, documented at https://docs.yourls.org). Call YOURLS's public functions, hooks and filters (`yourls_get_option`, `yourls_get_db`, `yourls_http_get`, `shunt_*` filters) rather than reimplementing them.
+- **Reuse first.** Before writing code, look for what already does the job: Cloudflare Access settings, php-jwt (`vendor/firebase/php-jwt`), or YOURLS core (`../../../includes`, documented at https://docs.yourls.org). Call YOURLS's public functions, hooks and filters (`yourls_get_option`, `yourls_update_option`, `yourls_http_get`, `yourls_status_header`, `shunt_*` filters) rather than reimplementing them.
 - **Prefer deleting to adding.** Each new module, seam, cache rule or hardening must protect a concrete risk that Cloudflare, php-jwt and YOURLS leave open. State that risk in the change.
 - **Plain, maintainable code.** A future maintainer should follow a sign-in from `plugin.php` to `Access::verify` in minutes.
 - **Code explains itself.** Names and structure say what the code does. When code needs a comment to be understood, rename or restructure it instead. Comment only what code cannot show: a business rule, a security reason, or a YOURLS or Cloudflare quirk.

@@ -22,7 +22,7 @@ flowchart TD
     Logout -->|302| Exit[Cloudflare logout]
 ```
 
-[plugin.php](plugin.php) forces admin pages to stay private through `is_private`. Its `shunt_is_valid_user` filter returns the previous result for API requests and requests outside admin and statistics. Public redirects can run without loading the plugin’s Composer dependencies or fetching keys.
+[plugin.php](plugin.php) forces admin pages to stay private through `is_private`. Its `shunt_is_valid_user` filter returns the previous result for API requests and requests outside admin and statistics. Public redirects can run without loading the plugin’s Composer dependencies or downloading keys.
 
 - **Activation** requires a verified assertion on the activating request. If verification fails, the plugin refuses activation.
 - **Sign-in** reuses the verified email within the current PHP request. It creates no local staff account, PHP session or persistent YOURLS login cookie.
@@ -31,7 +31,7 @@ flowchart TD
 
 ## 2. Token verification
 
-The configured team domain determines both the expected issuer and the key endpoint. The application audience (AUD) identifies the intended Access application. A Quick Tunnel can exercise the email PIN prompt, but the plugin rejects its shared issuer. See [setup and activation](README.md#install-and-activate).
+The configured Team domain must match the token's `iss` claim and is the only source of the signing-key set. The application audience (AUD) identifies the intended Access application. A Quick Tunnel can exercise the email PIN prompt, but the plugin rejects its shared Team domain. See [setup and activation](README.md#install-and-activate).
 
 ```mermaid
 sequenceDiagram
@@ -42,16 +42,16 @@ sequenceDiagram
     participant Claims as AccessClaims
     Hook->>Access: verify(assertion)
     Access->>Access: Check size, structure, RS256 and key ID
-    Access->>Keys: resolve(configured issuer, key ID)
+    Access->>Keys: resolve(team domain, key ID)
     Keys-->>Access: RSA public key
     Access->>JWT: decode(assertion, key)
     JWT-->>Access: Signature-verified claims
-    Access->>Claims: verifiedEmail(claims, issuer, audience)
+    Access->>Claims: verifiedEmail(claims, team domain, audience)
     Claims-->>Access: Validated email
     Access-->>Hook: Email for this request
 ```
 
-The diagram follows a successful sign-in. [Access](src/Access.php) reads the unverified header only to check the algorithm and select a key. [AccessClaims](src/AccessClaims.php) checks the exact issuer, application token type, audience membership, expiry, issue time, subject and email. Issue and not-before times tolerate 60 seconds of clock skew. Expiry does not. The email comes from the signed claims. The separate email header is ignored.
+The diagram follows a successful sign-in. [Access](src/Access.php) reads the unverified header only to check the algorithm and select a key. [AccessClaims](src/AccessClaims.php) checks that `iss` names the Team domain exactly, then the application token type, audience membership, expiry, issue time, subject and email. Issue and not-before times tolerate 60 seconds of clock skew. Expiry does not. The email comes from the signed claims. The separate email header is ignored.
 
 | Outcome | Example | YOURLS response |
 | --- | --- | --- |
@@ -63,39 +63,39 @@ The hook also returns 503 for invalid configuration or missing dependencies. Err
 
 ## 3. Signing-key refresh
 
-[SigningKeys](src/SigningKeys.php) resolves a key by issuer and key ID (`kid`), the only interface [Access](src/Access.php) uses. [SigningKeyCache](src/SigningKeyCache.php) owns the stored signing-key set and the last failed refresh: their format, the set lifetime (3600 seconds), the refresh interval and the refresh cooldown (60 seconds each). It checks the stored set **before** the refresh cooldown, so a failed refresh leaves known keys usable until the set lifetime ends. [GLOSSARY.md](GLOSSARY.md) defines these terms.
+[SigningKeys](src/SigningKeys.php) resolves a key by Team domain and Key ID (`kid`), the only interface [Access](src/Access.php) uses. [SigningKeyCache](src/SigningKeyCache.php) owns the stored signing-key set and the last failed Refresh: their format, parsing a downloaded or stored key list, the set lifetime (3600 seconds), the refresh interval and the refresh cooldown (60 seconds each). It checks the stored set **before** the refresh cooldown, so a failed refresh leaves known keys usable until the set lifetime ends. [GLOSSARY.md](GLOSSARY.md) defines these terms.
 
 ```mermaid
 flowchart TD
-    Read[Read cached keys for issuer] --> Fresh{Set under 3600 seconds old?}
+    Read[Read the stored set for the team domain] --> Fresh{Set under 3600 seconds old?}
     Fresh -->|Yes| Match{Key ID found?}
     Match -->|Yes| Use[Return public key]
     Match -->|No| Recent{Set under 60 seconds old?}
     Recent -->|Yes| Unknown[UnknownSigningKey · 403]
-    Recent -->|No| Retry{Refresh failed in last 60 seconds?}
-    Fresh -->|No or absent| Retry
-    Retry -->|Yes| Unavailable[VerificationUnavailable · 503]
-    Retry -->|No| Fetch[Download and validate the full set]
-    Fetch -->|Failure| Record[Record failure time]
+    Recent -->|No| Cooldown{Refresh failed in last 60 seconds?}
+    Fresh -->|No or absent| Cooldown
+    Cooldown -->|Yes| Unavailable[VerificationUnavailable · 503]
+    Cooldown -->|No| Refresh[Download and validate the full set]
+    Refresh -->|Failure| Record[Record failure time]
     Record --> Unavailable
-    Fetch -->|Success| Save[Attempt to save validated set]
+    Refresh -->|Success| Save[Attempt to save validated set]
     Save --> Found{Key ID in new set?}
     Found -->|Yes| Use
     Found -->|No| Unknown
 ```
 
-The downloader fetches [Cloudflare’s public keys](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) from `https://<team-domain>/cdn-cgi/access/certs` with `yourls_http_get`, so `YOURLS_PROXY` applies. It does not follow redirects, gives up after 5 seconds and reads at most 128 KiB. php-jwt's `JWK::parseKeySet` parses the whole set, so one malformed key fails the refresh. The stored set is parsed again on each lookup. A stored set that does not parse counts as absent, so the request refreshes. php-jwt rejects RSA keys under 2048 bits only when it checks a signature, so such a key makes verification unavailable (503).
+[SigningKeyDownload](src/SigningKeyDownload.php) downloads [Cloudflare’s signing-key set](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) from `https://<team-domain>/cdn-cgi/access/certs` with `yourls_http_get`, so `YOURLS_PROXY` applies. It does not follow redirects, gives up after 5 seconds and reads at most 128 KiB. php-jwt's `JWK::parseKeySet` parses the whole set, so one malformed key fails the Refresh. It indexes a key without a `kid` by its position and keeps the last of duplicate `kid`s; that is acceptable because the set comes only from the configured Team domain over TLS and the token header must name a `kid`. The stored set is parsed again on each lookup. A stored set that does not parse, or whose download time is not an integer between 0 and now, counts as absent, so the request refreshes. php-jwt rejects RSA keys under 2048 bits only when it checks a signature, so such a key makes verification unavailable (503).
 
-[KeyStore](src/KeyStore.php) reads and writes stored values. [YourlsKeyStore](src/YourlsKeyStore.php) implements it with two YOURLS options.
+[KeyStore](src/KeyStore.php) reads and writes stored values; a missing or non-array value reads as empty. [YourlsKeyStore](src/YourlsKeyStore.php) implements it with two YOURLS options.
 
 | Option | Persisted fields |
 | --- | --- |
-| `uwu_cloudflare_access_jwks` | Issuer, fetch time and public keys |
-| `uwu_cloudflare_access_jwks_failure` | Issuer and last failed refresh time |
+| `uwu_cloudflare_access_jwks` | Team domain, download time and signing-key set |
+| `uwu_cloudflare_access_jwks_failure` | Team domain and last failed Refresh time |
 
-Refreshes are not locked. When the set expires, concurrent requests may each download Cloudflare's public keys. Each validates its own download, so verification is unaffected.
+Refreshes are not locked. When the set lifetime ends, concurrent requests may each refresh the set. Each validates its own download, so verification is unaffected.
 
-If a write does not persist or throws, the current request still uses the newly validated set, including key retirements. A failed write is logged with the exception class. Later requests see whatever YOURLS persisted. If the failure time was not saved, the next request needing a refresh can refresh immediately.
+If a write does not persist or throws, the current request still uses the newly validated set, including key retirements. Writes are logged, with the exception class, only when they throw: `yourls_update_option` returns false for an unchanged value, so a false return is not treated as an error. Later requests see whatever YOURLS persisted. If the failure time was not saved, the next request needing a refresh can refresh immediately.
 
 ## 4. Tools and API credentials
 
@@ -120,6 +120,6 @@ YOURLS 1.10.6 has no hook for the API section. [YourlsTools](src/YourlsTools.php
 
 The [test suite](README.md#tests) runs without a live Cloudflare tunnel or a database. Its YOURLS bootstrap refuses network requests through `shunt_yourls_http_request`.
 
-- [KeyFixture](tests/KeyFixture.php) supplies a controlled key-cache clock, simulated downloads and in-memory storage. Token timestamps still use the system clock.
-- [Request tests](tests/request.php) run in separate PHP processes because YOURLS stores the user in a constant and terminates denied requests.
+- [KeyFixture](tests/KeyFixture.php) supplies a controlled signing-key clock, simulated downloads and in-memory storage. Token timestamps still use the system clock.
+- [Request tests](tests/request.php) run in separate PHP processes because YOURLS stores the user in a constant and terminates denied requests. The deactivation test runs `uninstall.php` in its own process too, recording the option calls it makes.
 - [Tools tests](tests/run.php) render the installed `admin/tools.php` with a [test configuration](tests/tools/config.php) and [disconnected database wrapper](tests/tools/db.php). [Template variations](tests/tools/variants.php) exercise translations, missing markers and adjacent content.
