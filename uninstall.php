@@ -10,7 +10,8 @@ if (!defined('YOURLS_ABSPATH')) {
     exit();
 }
 
-// Signing in to the admin through this plugin loaded Composer's autoloader.
+require_once __DIR__ . '/vendor/autoload.php';
+
 yourls_delete_option(SigningKeyCache::SET_OPTION);
 yourls_delete_option(SigningKeyCache::FAILURE_OPTION);
 // Tell the deploy guard not to switch a deliberate deactivation back on.
