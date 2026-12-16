@@ -64,6 +64,9 @@ if ($case === 'activate' || $case === 'refuse activation') {
         $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] = $token;
     }
     $result = yourls_include_file_sandbox(__DIR__ . '/../plugin.php');
+    if ($result !== true) {
+        fwrite(STDERR, (string) $result);
+    }
     echo $result === true ? 'activated' : 'refused';
     exit();
 }

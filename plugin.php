@@ -25,14 +25,6 @@ if (!defined('YOURLS_ABSPATH')) {
 
 const BOOKMARKLET_NONCE = 'cf_access_nonce';
 
-function accessSetting(mixed $value): string
-{
-    if (!is_string($value)) {
-        throw new RuntimeException('Cloudflare Access settings must be strings.');
-    }
-    return $value;
-}
-
 function verifyRequest(?SigningKeys $keys = null): string|SignInDenied|VerificationUnavailable
 {
     static $email;
@@ -40,23 +32,11 @@ function verifyRequest(?SigningKeys $keys = null): string|SignInDenied|Verificat
         return $email;
     }
 
-    if (
-        PHP_VERSION_ID < 80_300
-        || !defined('YOURLS_PRIVATE')
-        || YOURLS_PRIVATE !== true
-        || !defined('YOURLS_CF_ACCESS_TEAM_DOMAIN')
-        || !defined('YOURLS_CF_ACCESS_AUD')
-        || !is_readable(__DIR__ . '/vendor/autoload.php')
-    ) {
-        throw new RuntimeException('Missing Cloudflare Access configuration or dependencies.');
+    if (PHP_VERSION_ID < 80_300 || !is_readable(__DIR__ . '/vendor/autoload.php')) {
+        throw new RuntimeException('Cloudflare Access needs PHP 8.3 or later and its Composer dependencies.');
     }
     require_once __DIR__ . '/vendor/autoload.php';
-    $access = new Access(
-        accessSetting(YOURLS_CF_ACCESS_TEAM_DOMAIN),
-        accessSetting(YOURLS_CF_ACCESS_AUD),
-        $keys ?? new SigningKeys(),
-    );
-    $result = $access->verify($_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] ?? '');
+    $result = AccessSettings::access($keys)->verify($_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] ?? '');
     if (is_string($result)) {
         $email = $result;
     }
@@ -67,14 +47,17 @@ function verifyRequest(?SigningKeys $keys = null): string|SignInDenied|Verificat
 // to switch authentication until the current administrator can use Access.
 if (yourls_did_action('plugins_loaded')) {
     try {
-        $verified = is_string(verifyRequest());
-    } catch (Throwable) {
-        $verified = false;
+        $result = verifyRequest();
+        $refusal = match (true) {
+            is_string($result) => null,
+            $result instanceof SignInDenied => 'sign-in denied. Activate through the protected Access application.',
+            default => $result->cause,
+        };
+    } catch (Throwable $throwable) {
+        $refusal = failureCause($throwable);
     }
-    if (!$verified) {
-        throw new RuntimeException(
-            'Check PHP 8.3+, private mode, Composer, team domain and AUD. Activate through the protected Access application.',
-        );
+    if ($refusal !== null) {
+        throw new RuntimeException("Cloudflare Access was not activated: {$refusal}");
     }
 }
 
@@ -117,12 +100,12 @@ function authenticate(mixed $previous, ?SigningKeys $keys = null): mixed
     return true;
 }
 
-// Without Composer the autoloader is absent, so fall back to the class name.
+// Without Composer the autoloader is absent, so only verifyRequest's own guard can have thrown.
 function failureCause(Throwable $throwable): string
 {
     return class_exists(VerificationUnavailable::class)
         ? VerificationUnavailable::describe($throwable)
-        : $throwable::class;
+        : $throwable::class . ' (' . $throwable->getMessage() . ')';
 }
 
 // Register request-scoped hooks once Access has verified the identity. YOURLS keys hooks by

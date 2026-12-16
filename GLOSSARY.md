@@ -33,3 +33,11 @@ _Avoid_: retry delay, backoff
 **Team domain**:
 The Cloudflare Access account's `*.cloudflareaccess.com` host, which issues assertions and publishes the **Signing-key set**.
 _Avoid_: issuer (outside code), org
+
+**Application audience tag**:
+The 64-character tag that identifies the Cloudflare Access application protecting this site; an assertion must name it.
+_Avoid_: AUD (outside code and setting names)
+
+**Access settings**:
+The values in `user/config.php` that connect the site to Cloudflare Access: the **Team domain**, the **Application audience tag** and YOURLS private mode.
+_Avoid_: config, configuration, setup

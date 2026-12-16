@@ -22,8 +22,10 @@ function bootstrapYourls(array $site, string $case = 'admin'): KeyFixture
     define('YOURLS_PRIVATE', value: $case !== 'public mode');
     define('YOURLS_SITE', value: 'https://example.org');
     define('YOURLS_COOKIEKEY', bin2hex(random_bytes(32)));
-    define('YOURLS_CF_ACCESS_TEAM_DOMAIN', $team);
     if ($case !== 'unconfigured') {
+        define('YOURLS_CF_ACCESS_TEAM_DOMAIN', $team);
+    }
+    if ($case !== 'unconfigured' && $case !== 'half-set settings') {
         define('YOURLS_CF_ACCESS_AUD', $case === 'invalid audience setting' ? [] : $audience);
     }
     $_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';

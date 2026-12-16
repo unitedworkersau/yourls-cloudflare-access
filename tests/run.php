@@ -68,15 +68,19 @@ $claims = [
 $sign = static fn(array $data): string => JWT::encode($data, $private, 'RS256', 'first');
 $token = $sign($claims);
 foreach ([
-    'untrusted key host' => ['example.invalid', $aud],
-    'shared Quick Tunnel issuer' => ['cf-cloudflare-quicktunnels.cloudflareaccess.com', $aud],
-    'empty audience' => [$team, ''],
-] as $reason => [$domain, $audience]) {
+    'untrusted key host' => ['example.invalid', $aud, 'The team domain must be a *.cloudflareaccess.com host.'],
+    'shared Quick Tunnel issuer' => [
+        'cf-cloudflare-quicktunnels.cloudflareaccess.com',
+        $aud,
+        'The team domain must be your own *.cloudflareaccess.com host, not the Quick Tunnel domain.',
+    ],
+    'empty audience' => [$team, '', 'The application audience tag must be 64 lowercase hex characters.'],
+] as $reason => [$domain, $audience, $message]) {
     try {
         new Access($domain, $audience);
         throw new RuntimeException("Accepted {$reason}");
-    } catch (InvalidArgumentException) {
-        check(true, $reason);
+    } catch (InvalidArgumentException $exception) {
+        check($exception->getMessage() === $message, $reason);
     }
 }
 check($access->verify('') instanceof SignInDenied, name: 'missing token');
@@ -409,11 +413,17 @@ check(
 );
 
 $logged = [
+    'refuse activation' => [
+        'Cloudflare Access was not activated: sign-in denied. Activate through the protected Access application.',
+    ],
     'failed refresh' => [
         'RuntimeException (Unable to refresh signing keys.)',
         'RuntimeException (Unable to download signing keys (HTTP 503).)',
     ],
-    'unconfigured' => ['Missing Cloudflare Access configuration'],
+    'unconfigured' => ['YOURLS_CF_ACCESS_TEAM_DOMAIN is not defined.'],
+    'half-set settings' => ['YOURLS_CF_ACCESS_AUD is not defined.'],
+    'public mode' => ['YOURLS_PRIVATE must be true.'],
+    'invalid audience setting' => ['YOURLS_CF_ACCESS_AUD must be a string.'],
 ];
 foreach ([
     'activate' => 'activated',
@@ -422,6 +432,7 @@ foreach ([
     'failed refresh' => '503',
     'storage failure' => '503',
     'unconfigured' => '503',
+    'half-set settings' => '503',
     'public mode' => '503',
     'invalid audience setting' => '503',
     'admin' => $claims['email'],

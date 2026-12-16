@@ -24,14 +24,14 @@ flowchart TD
 
 [plugin.php](plugin.php) forces admin pages to stay private through `is_private`. Its `shunt_is_valid_user` filter returns the previous result for API requests and requests outside admin and statistics. Public redirects can run without loading the plugin’s Composer dependencies or downloading keys.
 
-- **Activation** requires a verified assertion on the activating request. If verification fails, the plugin refuses activation.
+- **Activation** requires a verified assertion on the activating request. Otherwise the plugin refuses activation and names the cause: a bad Access setting, a denied sign-in or unavailable verification.
 - **Sign-in** reuses the verified email within the current PHP request. It creates no local staff account, PHP session or persistent YOURLS login cookie.
 - **Logout** requires a valid assertion and a logout nonce bound to the verified email. The plugin rewrites the core logout link, whose nonce is shared by every user. The plugin fires `logout`, clears the YOURLS cookie and redirects to [Cloudflare’s logout endpoint](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/) at `/cdn-cgi/access/logout`. This can sign the user out of other Access applications.
 - **Bookmarklets** stop at the core `bookmarklet` action until the request carries a nonce bound to the verified email. Without one, the plugin returns a confirmation page that cannot be framed. Instant (JSONP) bookmarklets receive a callback saying they are disabled.
 
 ## 2. Token verification
 
-The configured Team domain must match the token's `iss` claim and is the only source of the signing-key set. The application audience (AUD) identifies the intended Access application. A Quick Tunnel can exercise the email PIN prompt, but the plugin rejects its shared Team domain. See [setup and activation](README.md#install-and-activate).
+The configured Team domain must match the token's `iss` claim and is the only source of the signing-key set. The Application audience tag identifies the intended Access application. A Quick Tunnel can exercise the email PIN prompt, but the plugin rejects its shared Team domain. See [setup and activation](README.md#install-and-activate).
 
 ```mermaid
 sequenceDiagram
@@ -59,7 +59,7 @@ The diagram follows a successful sign-in. [Access](src/Access.php) reads the unv
 | [SignInDenied](src/SignInDenied.php) | Missing assertion, invalid signature, rejected claims or unknown key after a successful refresh | HTTP 403 |
 | [VerificationUnavailable](src/VerificationUnavailable.php) | Required key download failed, key set malformed or storage threw an exception | HTTP 503 |
 
-The hook also returns 503 for invalid configuration or missing dependencies. Error responses and verified responses use `Cache-Control: no-store`. On admin pages core then sends its own no-cache headers. For a 503 the plugin logs the exception chain. It keeps messages from its own code, such as the HTTP status of a failed key download, and logs only the class for library or storage exceptions. Tokens and stack traces are never logged.
+[AccessSettings](src/AccessSettings.php) reads the Access settings from `user/config.php` and builds `Access`, which checks the Team domain and Application audience tag formats. Requests, activation and the deploy check all validate through it, and its errors name the bad setting, never its value. The hook also returns 503 for invalid Access settings or missing dependencies. Error responses and verified responses use `Cache-Control: no-store`. On admin pages core then sends its own no-cache headers. For a 503 the plugin logs the exception chain. It keeps messages from its own code, such as the HTTP status of a failed key download, and logs only the class for library or storage exceptions. Tokens and stack traces are never logged.
 
 ## 3. Signing-key refresh
 
