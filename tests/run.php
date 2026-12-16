@@ -232,6 +232,35 @@ check(
     name: 'retry when no failure timestamp could be stored',
 );
 
+$fixture = new KeyFixture($team, [$jwk]);
+$fixture->whileLocked = static function () use ($fixture, $aud, $token): void {
+    $fixture->verifier($aud)->verify($token);
+};
+check(
+    $fixture->verifier($aud)->verify($token) === $claims['email'] && $fixture->downloads === 1,
+    name: 'reuse keys another request refreshed while this one waited',
+);
+check($fixture->locks === 2, name: 'refresh keys under the lock');
+check(
+    $fixture->verifier($aud)->verify($token) === $claims['email'] && $fixture->locks === 2,
+    name: 'cached keys need no lock',
+);
+
+$fixture = new KeyFixture($team, [$jwk]);
+$fixture->writesToThrow = 1;
+check(
+    $fixture->verifier($aud)->verify($token) === $claims['email'],
+    name: 'a storage error does not discard a validated download',
+);
+$fixture = new KeyFixture($team, [$jwk]);
+$fixture->status = 503;
+$fixture->writesToThrow = 1;
+$failed = $fixture->verifier($aud)->verify($token);
+check(
+    $failed instanceof VerificationUnavailable && str_contains($failed->cause, 'HTTP 503'),
+    name: 'a storage error keeps the download failure cause',
+);
+
 // Exercise the actual hook dispatcher if the plugin is installed in YOURLS.
 $core = getenv('YOURLS_ROOT');
 if (!$core) {
@@ -275,6 +304,20 @@ check(
     $serviceSignature !== '' && \yourls_auth_signature('api-service') === $serviceSignature,
     name: 'preserve explicit service account signature',
 );
+$coreLogout =
+    'Hello (<a href="https://example.org/admin/index.php?action=logout&nonce='
+    . \yourls_create_nonce('admin_logout', user: 'logout')
+    . '">Logout</a>)';
+$boundLogout = \yourls_apply_filter('logout_link', $coreLogout);
+if (!is_string($boundLogout)) {
+    throw new RuntimeException('The logout link filter must return a string.');
+}
+check(
+    str_contains($boundLogout, 'nonce=' . \yourls_create_nonce('admin_logout', user: $claims['email']))
+    && !str_contains($boundLogout, 'nonce=' . \yourls_create_nonce('admin_logout', user: 'logout')),
+    name: 'bind the logout link to the signed-in identity',
+);
+check(\yourls_restrict_remote_title_fetch(), name: 'keep the title fetch SSRF check for signed-in users');
 
 /** @return array{string, string} */
 function runRequest(array $site, string $case, array $tools = []): array
@@ -373,6 +416,11 @@ foreach ([
     'api timestamp' => 'api-service',
     'same identity' => 'suppressed',
     'logout' => '/cdn-cgi/access/logout',
+    'logout shared nonce' => '403',
+    'bookmarklet' => 'confirm',
+    'bookmarklet jsonp' => 'instant disabled',
+    'bookmarklet forged nonce' => 'confirm',
+    'bookmarklet confirmed' => 'proceed',
 ] as $case => $expected) {
     [$actual, $errors] = runRequest($site, $case);
     if ($actual !== $expected) {

@@ -138,10 +138,64 @@ if ($case === 'same identity') {
     echo yourls_is_valid_user() === true && yourls_auth_signature() === '' ? 'suppressed' : 'failed';
     exit();
 }
+if (str_starts_with($case, 'bookmarklet')) {
+    require_once YOURLS_INC . '/functions-kses.php';
+    require_once YOURLS_INC . '/functions-formatting.php';
+    require_once YOURLS_INC . '/functions-html.php';
+    // A cross-site link would carry these. The values exercise escaping on the confirmation page.
+    $_GET = ['u' => 'https://example.com/"><script>x</script>', 'k' => 'kw"><b>'];
+    if ($case === 'bookmarklet jsonp') {
+        $_GET['jsonp'] = 'yourls';
+    }
+    if (yourls_is_valid_user() !== true) {
+        echo 'denied';
+        exit();
+    }
+    if ($case === 'bookmarklet confirmed') {
+        $_GET['cf_access_nonce'] = yourls_create_nonce('cf_access_bookmarklet');
+    }
+    if ($case === 'bookmarklet forged nonce') {
+        $_GET['cf_access_nonce'] = yourls_create_nonce('cf_access_bookmarklet', user: 'someone-else@example.org');
+    }
+    ob_start();
+    register_shutdown_function(static function () {
+        $html = (string) ob_get_clean();
+        echo match (true) {
+            str_contains($html, 'yourls_callback(') && str_contains($html, 'disabled') => 'instant disabled',
+            str_contains($html, '<form')
+                && str_contains($html, 'name="cf_access_nonce"')
+                && str_contains($html, 'value="kw&quot;&gt;&lt;b&gt;"')
+                && !str_contains($html, '<script>')
+                && !str_contains($html, '<b>')
+                => 'confirm',
+            $html === 'proceed' => yourls_restrict_remote_title_fetch() ? 'proceed' : 'title fetch unrestricted',
+            default => 'unexpected: ' . $html,
+        };
+    });
+    yourls_do_action('bookmarklet');
+    echo 'proceed';
+    exit();
+}
+if ($case === 'logout shared nonce') {
+    // functions-html.php and the translation functions are not loaded here.
+    // @mago-expect lint:function-name
+    function yourls__(string $text, string $domain = 'default'): string
+    {
+        return $text;
+    }
+
+    // Record the status that core would send.
+    function yourls_die(string $message = '', string $title = '', int $header_code = 200): never
+    {
+        http_response_code($header_code);
+        exit();
+    }
+}
 $logoutDestination = null;
-if ($case === 'logout') {
+if ($case === 'logout' || $case === 'logout shared nonce') {
     $_GET['action'] = 'logout';
-    $_GET['nonce'] = yourls_create_nonce('admin_logout', user: 'logout');
+    // Core's own link uses the shared user 'logout'. The plugin requires the signed-in identity.
+    $_GET['nonce'] = yourls_create_nonce('admin_logout', user: $case === 'logout' ? 'test@example.org' : 'logout');
     yourls_add_filter('redirect_location', static function (string $location, int $code) use (&$logoutDestination) {
         if ($code === 302 && yourls_did_action('logout') && yourls_did_action('pre_setcookie')) {
             $logoutDestination = $location;

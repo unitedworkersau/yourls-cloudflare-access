@@ -28,6 +28,7 @@ function bootstrapYourls(array $site, string $case = 'admin'): KeyFixture
     require YOURLS_INC . '/functions-links.php';
     require YOURLS_INC . '/functions-auth.php';
     require YOURLS_INC . '/functions-options.php';
+    require YOURLS_INC . '/functions-http.php';
 
     yourls_add_filter('shunt_option_defer_md5_warning', static fn() => false);
 

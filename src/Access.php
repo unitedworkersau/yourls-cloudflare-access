@@ -67,12 +67,13 @@ final readonly class Access
     // php-jwt applies leeway to nbf, iat and exp. AccessClaims still rejects any expired token.
     private static function decode(#[\SensitiveParameter] string $token, Key $key): \stdClass
     {
-        $leeway = JWT::$leeway;
-        JWT::$leeway = AccessClaims::CLOCK_SKEW;
+        // Both settings are global to php-jwt. Use the real clock and restore them afterwards.
+        [$leeway, $timestamp] = [JWT::$leeway, JWT::$timestamp];
+        [JWT::$leeway, JWT::$timestamp] = [AccessClaims::CLOCK_SKEW, null];
         try {
             return JWT::decode($token, $key);
         } finally {
-            JWT::$leeway = $leeway;
+            [JWT::$leeway, JWT::$timestamp] = [$leeway, $timestamp];
         }
     }
 

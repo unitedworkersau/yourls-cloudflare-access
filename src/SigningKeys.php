@@ -16,12 +16,12 @@ final readonly class SigningKeys
 
     /** @var Closure(): int */
     private Closure $clock;
-    /** @var Closure(string): array{int, string|false} */
+    /** @var Closure(string): array{0: int, 1: string|false, 2?: int} */
     private Closure $download;
 
     /**
      * @param null|Closure(): int $clock
-     * @param null|Closure(string): array{int, string|false} $download
+     * @param null|Closure(string): array{0: int, 1: string|false, 2?: int} $download
      */
     public function __construct(
         private KeyStore $store = new YourlsKeyStore(),
@@ -29,7 +29,7 @@ final readonly class SigningKeys
         ?Closure $download = null,
     ) {
         $this->clock = $clock ?? \time(...);
-        $this->download = $download ?? self::httpGet(...);
+        $this->download = $download ?? SigningKeyDownload::httpGet(...);
     }
 
     public function resolve(string $issuer, string $kid): Key
@@ -42,55 +42,38 @@ final readonly class SigningKeys
 
         // A failed refresh must never replace the last good set or extend its lifetime.
         SigningKeyCache::checkCooldown($this->store->read(self::FAILURE_OPTION), $issuer, $now);
+        return $this->store->exclusive(fn(): Key => $this->refresh($issuer, $kid));
+    }
+
+    private function refresh(string $issuer, string $kid): Key
+    {
+        // Another request may have refreshed the keys or recorded a failure while this one waited.
+        $now = ($this->clock)();
+        $key = SigningKeyCache::lookup($this->store->readFresh(self::OPTION), $issuer, $kid, $now);
+        if ($key instanceof Key) {
+            return $key;
+        }
+        SigningKeyCache::checkCooldown($this->store->readFresh(self::FAILURE_OPTION), $issuer, $now);
         try {
-            $keys = $this->fetchKeys($issuer);
+            $keys = SigningKeyDownload::fetch($this->download, $issuer);
             $parsed = SigningKeySet::validate($keys);
         } catch (Throwable $throwable) {
-            $this->store->write(self::FAILURE_OPTION, ['issuer' => $issuer, 'at' => ($this->clock)()]);
+            $this->save(self::FAILURE_OPTION, ['issuer' => $issuer, 'at' => ($this->clock)()]);
             throw new RuntimeException('Unable to refresh signing keys.', 0, $throwable);
         }
 
         // The validated set is authoritative for this request even if it isn't cached.
-        $this->store->write(self::OPTION, ['issuer' => $issuer, 'fetched' => $now, 'keys' => $keys]);
+        $this->save(self::OPTION, ['issuer' => $issuer, 'fetched' => $now, 'keys' => $keys]);
         return $parsed[$kid] ?? throw new UnknownSigningKey();
     }
 
-    /** @return array{int, string|false} */
-    private static function httpGet(string $url): array
+    // A storage error must not turn a good download into an outage or hide why a download failed.
+    private function save(string $name, array $value): void
     {
-        $curl = curl_init($url);
-        if (!$curl instanceof \CurlHandle) {
-            throw new RuntimeException('Unable to initialize signing key request.');
+        try {
+            $this->store->write($name, $value);
+        } catch (Throwable $throwable) {
+            error_log("YOURLS Cloudflare Access could not store {$name}: " . $throwable::class);
         }
-        curl_setopt_array($curl, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_CONNECTTIMEOUT => 2,
-            CURLOPT_TIMEOUT => 5,
-            CURLOPT_MAXFILESIZE => 131_072,
-        ]);
-        $body = curl_exec($curl);
-        /** @var int $status */
-        $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-        return [$status, is_string($body) ? $body : false];
-    }
-
-    private function fetchKeys(string $issuer): array
-    {
-        [$status, $body] = ($this->download)($issuer . '/cdn-cgi/access/certs');
-        if (!is_string($body) || $status !== 200) {
-            throw new RuntimeException("Unable to fetch signing keys (HTTP {$status}).");
-        }
-        return self::keyList(
-            json_decode($body, associative: true, depth: 12, flags: JSON_THROW_ON_ERROR)['keys'] ?? null,
-        );
-    }
-
-    private static function keyList(mixed $keys): array
-    {
-        if (!is_array($keys) || !$keys || !array_is_list($keys)) {
-            throw new RuntimeException('Invalid signing keys.');
-        }
-        return $keys;
     }
 }

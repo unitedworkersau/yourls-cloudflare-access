@@ -7,6 +7,7 @@ use Rector\Config\RectorConfig;
 return RectorConfig::configure()
     ->withPaths([
         __DIR__ . '/plugin.php',
+        __DIR__ . '/uninstall.php',
         __DIR__ . '/src',
         __DIR__ . '/tests',
     ])

@@ -26,7 +26,8 @@ flowchart TD
 
 - **Activation** requires a verified assertion on the activating request. If verification fails, the plugin refuses activation.
 - **Sign-in** reuses the verified email within the current PHP request. It creates no local staff account, PHP session or persistent YOURLS login cookie.
-- **Logout** requires a valid assertion and the YOURLS logout nonce. The plugin fires `logout`, clears the YOURLS cookie and redirects to [Cloudflare’s logout endpoint](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/) at `/cdn-cgi/access/logout`. This can sign the user out of other Access applications.
+- **Logout** requires a valid assertion and a logout nonce bound to the verified email. The plugin rewrites the core logout link, whose nonce is shared by every user. The plugin fires `logout`, clears the YOURLS cookie and redirects to [Cloudflare’s logout endpoint](https://developers.cloudflare.com/cloudflare-one/access-controls/access-settings/session-management/) at `/cdn-cgi/access/logout`. This can sign the user out of other Access applications.
+- **Bookmarklets** stop at the core `bookmarklet` action until the request carries a nonce bound to the verified email. Without one, the plugin returns a confirmation page that cannot be framed. Instant (JSONP) bookmarklets receive a callback saying they are disabled.
 
 ## 2. Token verification
 
@@ -92,7 +93,9 @@ The downloader fetches [Cloudflare’s public keys](https://developers.cloudflar
 | `uwu_cloudflare_access_jwks` | Issuer, fetch time and public keys |
 | `uwu_cloudflare_access_jwks_failure` | Issuer and last failed refresh time |
 
-If YOURLS returns `false` on a write, the current request still uses the newly validated set, including key retirements. Later requests see whatever YOURLS persisted. If the failure timestamp was not saved, the next request needing a refresh can retry immediately.
+Refreshes run under a MySQL `GET_LOCK` (5 second timeout). After taking the lock, a request reads the options directly from the database, so it reuses keys or a failure that another request stored while it waited. If the lock is unavailable, the refresh runs without it.
+
+If YOURLS returns `false` on a write, or the write throws, the current request still uses the newly validated set, including key retirements. A failed write is logged with the exception class. Later requests see whatever YOURLS persisted. If the failure timestamp was not saved, the next request needing a refresh can retry immediately.
 
 ## 4. Tools and API credentials
 
