@@ -86,16 +86,16 @@ flowchart TD
 
 The downloader fetches [Cloudflare’s public keys](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) from `https://<team-domain>/cdn-cgi/access/certs`. [SigningKeySet](src/SigningKeySet.php) checks every key and rejects duplicate IDs. [RsaSigningKey](src/RsaSigningKey.php) checks the RSA parameters and requires a key of at least 2048 bits.
 
-[KeyStore](src/KeyStore.php) has three methods: `read`, `write` and `exclusive`. [YourlsKeyStore](src/YourlsKeyStore.php) implements it with two YOURLS options.
+[KeyStore](src/KeyStore.php) reads and writes stored values. [YourlsKeyStore](src/YourlsKeyStore.php) implements it with two YOURLS options.
 
 | Option | Persisted fields |
 | --- | --- |
 | `uwu_cloudflare_access_jwks` | Issuer, fetch time and public keys |
 | `uwu_cloudflare_access_jwks_failure` | Issuer and last failed refresh time |
 
-Refreshes run inside `exclusive()`, which [YourlsKeyStore](src/YourlsKeyStore.php) backs with a MySQL `GET_LOCK` (5 second timeout). Reads inside `exclusive()` bypass the YOURLS per-request option copy, so a request reuses a set or a failure that another request stored while it waited. If the lock is unavailable, the refresh still runs and reads stay fresh; only the single download is relaxed.
+Refreshes are not locked. When the set expires, concurrent requests may each download Cloudflare's public keys. Each validates its own download, so verification is unaffected.
 
-If YOURLS returns `false` on a write, or the write throws, the current request still uses the newly validated set, including key retirements. A failed write is logged with the exception class. Later requests see whatever YOURLS persisted. If the failure time was not saved, the next request needing a refresh can refresh immediately.
+If a write does not persist or throws, the current request still uses the newly validated set, including key retirements. A failed write is logged with the exception class. Later requests see whatever YOURLS persisted. If the failure time was not saved, the next request needing a refresh can refresh immediately.
 
 ## 4. Tools and API credentials
 
@@ -118,9 +118,8 @@ YOURLS 1.10.6 has no hook for the API section. [YourlsTools](src/YourlsTools.php
 
 ## Verification
 
-The [test suite](README.md#tests) runs without a live Cloudflare tunnel. It needs the YOURLS database and stops first if it cannot connect.
+The [test suite](README.md#tests) runs without a live Cloudflare tunnel or a database.
 
-- [Key store tests](tests/store.php) run against the YOURLS database inside one transaction that is rolled back. They check that a refresh holds the database lock and releases it, and that reads inside the lock see a value stored after this request first read it.
 - [KeyFixture](tests/KeyFixture.php) supplies a controlled key-cache clock, simulated downloads and in-memory storage. Token timestamps still use the system clock.
 - [Request tests](tests/request.php) run in separate PHP processes because YOURLS stores the user in a constant and terminates denied requests.
 - [Tools tests](tests/run.php) render the installed `admin/tools.php` with a [test configuration](tests/tools/config.php) and [disconnected database wrapper](tests/tools/db.php). [Template variations](tests/tools/variants.php) exercise translations, missing markers and adjacent content.

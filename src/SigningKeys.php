@@ -22,7 +22,7 @@ final readonly class SigningKeys
      * @param null|Closure(string): array{int, string|false} $download
      */
     public function __construct(
-        private KeyStore $store = new YourlsKeyStore(),
+        KeyStore $store = new YourlsKeyStore(),
         ?Closure $clock = null,
         ?Closure $download = null,
     ) {
@@ -33,12 +33,7 @@ final readonly class SigningKeys
 
     public function resolve(string $issuer, string $kid): Key
     {
-        // Reads inside exclusive() see what other requests stored while this one waited.
-        return (
-            $this->cache->key($issuer, $kid, ($this->clock)()) ?? $this->store->exclusive(
-                fn(): Key => $this->cache->key($issuer, $kid, ($this->clock)()) ?? $this->refresh($issuer, $kid),
-            )
-        );
+        return $this->cache->key($issuer, $kid, ($this->clock)()) ?? $this->refresh($issuer, $kid);
     }
 
     private function refresh(string $issuer, string $kid): Key

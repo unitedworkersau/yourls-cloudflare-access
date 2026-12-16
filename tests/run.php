@@ -25,19 +25,6 @@ function check(bool $ok, string $name): void
     echo "PASS {$name}\n";
 }
 
-// The key store test needs the YOURLS database. Stop before anything else if it is unreachable.
-$storePipes = [];
-$store = proc_open([PHP_BINARY, __DIR__ . '/store.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $storePipes);
-if ($store === false) {
-    throw new RuntimeException('Cannot start the key store test.');
-}
-echo stream_get_contents($storePipes[1]);
-$storeErrors = stream_get_contents($storePipes[2]);
-if (proc_close($store) !== 0) {
-    fwrite(STDERR, (string) $storeErrors);
-    exit(1);
-}
-
 /** @return array{\OpenSSLAsymmetricKey, array<string, string>} */
 function keyPair(string $kid): array
 {
@@ -106,8 +93,8 @@ check(
 check($fixture->downloads === 0, name: 'invalid tokens trigger no key download');
 check($access->verify($token) === $claims['email'], name: 'signed application identity');
 check(
-    $access->verify($token) === $claims['email'] && $fixture->downloads === 1 && $fixture->locks === 1,
-    name: 'reuse cached keys without the lock',
+    $access->verify($token) === $claims['email'] && $fixture->downloads === 1,
+    name: 'reuse cached keys without a download',
 );
 check(
     $access->verify(JWT::encode($claims, $next, 'RS256', 'first')) instanceof SignInDenied,
@@ -246,15 +233,6 @@ $fixture->status = 200;
 check(
     $failed && $access->verify($token) === $claims['email'] && $fixture->downloads === 2,
     name: 'refresh again when no failure time could be stored',
-);
-
-$fixture = new KeyFixture($team, [$jwk]);
-$fixture->whileLocked = static function () use ($fixture, $aud, $token): void {
-    $fixture->verifier($aud)->verify($token);
-};
-check(
-    $fixture->verifier($aud)->verify($token) === $claims['email'] && $fixture->downloads === 1,
-    name: 'reuse keys another request refreshed while this one waited',
 );
 
 $fixture = new KeyFixture($team, [$jwk]);

@@ -51,13 +51,9 @@ define('YOURLS_CF_ACCESS_AUD', 'REPLACE_WITH_THE_APPLICATION_AUD_TAG');
 
 ## Tests
 
-Run the tests inside DDEV, because they use the YOURLS database from `user/config.php`. They roll back every change and stop with "Database couldn't connect" if the database is unreachable. In the plugin directory, run `composer install` with development dependencies, then:
+The tests need no database. In the plugin directory, run `composer install` with development dependencies, then `composer test`.
 
-```sh
-ddev exec --dir /var/www/html/user/plugins/yourls-cloudflare-access composer test
-```
-
-For a standalone checkout, set `YOURLS_ROOT` to a YOURLS installation with its Composer dependencies and a reachable database.
+The YOURLS integration tests load YOURLS core from the installation around the plugin. For a standalone checkout, set `YOURLS_ROOT` to a YOURLS installation with its Composer dependencies; without one, those tests are skipped.
 
 ## Linting and formatting
 

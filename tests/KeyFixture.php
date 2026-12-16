@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace UnitedWorkers\YourlsAccess;
 
-use Closure;
 use LogicException;
 use RuntimeException;
 
@@ -20,9 +19,6 @@ final class KeyFixture implements KeyStore
     public int $status = 200;
     public int $writesToFail = 0;
     public int $writesToThrow = 0;
-    public int $locks = 0;
-    /** Runs once inside the next lock, as another request refreshing keys would. */
-    public ?Closure $whileLocked = null;
     /** @var array<string, array> */
     private array $options = [];
 
@@ -56,14 +52,6 @@ final class KeyFixture implements KeyStore
     public function read(string $name): mixed
     {
         return $this->options[$name] ?? false;
-    }
-
-    public function exclusive(Closure $work): mixed
-    {
-        ++$this->locks;
-        [$other, $this->whileLocked] = [$this->whileLocked, null];
-        $other?->__invoke();
-        return $work();
     }
 
     public function write(string $name, array $value): void
