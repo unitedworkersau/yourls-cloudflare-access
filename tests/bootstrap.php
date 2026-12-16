@@ -42,11 +42,12 @@ function bootstrapYourls(array $site, string $case = 'admin'): void
     yourls_add_filter('shunt_yourls_http_request', function_name: 'refuseNetwork');
 
     // Prime options inside each request so a slow test run cannot age the parent's stored set.
+    // An empty failure record keeps the Refresh path from reading the database.
     require_once __DIR__ . '/../vendor/autoload.php';
     require_once __DIR__ . '/KeyFixture.php';
     $fixture = new KeyFixture($team, [$site['jwk']]);
     if ($case === 'failed refresh') {
-        // Old enough that an unknown Key ID triggers a Refresh.
+        // Past the Refresh interval, so an unknown Key ID triggers a Refresh.
         $fixture->now -= 60;
     }
     if (!is_string($fixture->verifier($audience)->verify($site['token']))) {
